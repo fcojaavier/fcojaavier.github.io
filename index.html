@@ -362,6 +362,18 @@
   </div>
 
   <!-- =====================================================================
+       CONFIGURACIÓN NUBE SUPABASE (SOLO URL + CLAVE PÚBLICA PUBLISHABLE)
+       ===================================================================== -->
+  <script>
+    if (!window.EIPCS_DISABLE_DEFAULT_CLOUD && typeof window.EIPCS_SUPABASE_CONFIG === 'undefined') {
+      window.EIPCS_SUPABASE_CONFIG = {
+        url: 'https://ztngayhejfdfdizvifct.supabase.co',
+        anonKey: 'sb_publishable_RdhqekrxGsVxtJCWdR82LA_jCxUYkxA'
+      };
+    }
+  </script>
+
+  <!-- =====================================================================
        MÓDULOS DE LA APLICACIÓN (ORDEN ESTRICTO DE DEPENDENCIAS)
        ===================================================================== -->
   <script>
@@ -12894,7 +12906,10 @@
     }
     if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
 
-    const cleanUrl = rawUrl.replace(/\/+$/, '');
+    const cleanUrl = rawUrl
+      .replace(/\/+$/, '')
+      .replace(/\/(?:rest|auth|storage)\/v1$/i, '')
+      .replace(/\/+$/, '');
     return {
       url: cleanUrl,
       anonKey: rawKey
