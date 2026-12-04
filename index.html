@@ -87,13 +87,27 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+          <button
+            id="btn-account-menu"
+            data-testid="btn-account-menu"
+            data-action="open-account-modal"
+            type="button"
+            class="inline-flex items-center gap-1 px-2 sm:px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl transition-colors shrink-0 max-w-[100px] sm:max-w-[180px]"
+            title="Cuenta y sincronización nube"
+          >
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+            </svg>
+            <span id="account-menu-label" class="truncate">Cuenta</span>
+          </button>
+
           <button
             id="btn-header-goals"
             data-testid="btn-header-goals"
             data-action="open-goals-modal"
             type="button"
-            class="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors shrink-0"
+            class="inline-flex items-center gap-1 px-2 sm:px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors shrink-0"
             title="Personalizar objetivos diarios"
           >
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -105,7 +119,7 @@
           <button
             id="btn-open-reset"
             type="button"
-            class="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-xl transition-colors shrink-0"
+            class="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-xl transition-colors shrink-0"
             title="Reiniciar progreso semanal"
           >
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -236,7 +250,10 @@
     <!-- Renderizado dinámicamente mediante JavaScript -->
   </main>
 
-  <!-- Contenedor dinámico para modales (Editor de comida, Añadir/Editar plato, Aleatorio) -->
+  <!-- Contenedor dinámico para puerta de autenticación nube -->
+  <div id="auth-gate-root"></div>
+
+  <!-- Contenedor dinámico para modales (Editor de comida, Añadir/Editar plato, Aleatorio, Cuenta, Admin) -->
   <div id="modal-root"></div>
 
   <!-- Pie de página discreto -->
@@ -10713,6 +10730,7 @@
 
   const STORAGE_KEY = 'plan_comidas_semanal_dashboard_v1';
   const STATE_VERSION = 2;
+  const MAX_THUMB_DATA_URL_LEN = 150000;
 
   const DEFAULT_USER_GOALS = Object.freeze({
     kcal: 1950,
@@ -10822,7 +10840,8 @@
       },
       userGoals: createDefaultUserGoals(),
       progressReviews: [],
-      progressChartMetric: 'peso'
+      progressChartMetric: 'peso',
+      updatedAt: null
     };
   }
 
@@ -11118,6 +11137,15 @@
     return round1(n);
   }
 
+  function sanitizeIsoTimestamp(val) {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.length > 64) return null;
+    const ms = Date.parse(trimmed);
+    if (!Number.isFinite(ms)) return null;
+    return trimmed;
+  }
+
   function sanitizeReviewPhotos(rawPhotos, fecha) {
     if (!Array.isArray(rawPhotos)) return [];
     const out = [];
@@ -11136,6 +11164,18 @@
       };
       if (typeof p.dataUrl === 'string' && p.dataUrl.trim()) {
         entry.dataUrl = p.dataUrl.trim();
+      }
+      if (typeof p.thumbDataUrl === 'string') {
+        const thumb = p.thumbDataUrl.trim();
+        if (/^data:image\//i.test(thumb) && thumb.length <= MAX_THUMB_DATA_URL_LEN) {
+          entry.thumbDataUrl = thumb;
+        }
+      }
+      if (typeof p.cloudPath === 'string') {
+        const cpath = p.cloudPath.trim().slice(0, 500);
+        if (cpath) {
+          entry.cloudPath = cpath;
+        }
       }
       out.push(entry);
     }
@@ -11262,7 +11302,8 @@
       catalogFilter: sanitizeCatalogFilter(parsed.catalogFilter),
       userGoals: sanitizeUserGoals(parsed.userGoals, base.userGoals),
       progressReviews: sanitizeProgressReviews(parsed.progressReviews),
-      progressChartMetric: VALID_PROGRESS_METRICS.has(parsed.progressChartMetric) ? parsed.progressChartMetric : base.progressChartMetric
+      progressChartMetric: VALID_PROGRESS_METRICS.has(parsed.progressChartMetric) ? parsed.progressChartMetric : base.progressChartMetric,
+      updatedAt: sanitizeIsoTimestamp(parsed.updatedAt)
     };
   }
 
@@ -11288,15 +11329,30 @@
   }
 
   /**
+   * Returns a namespaced storage key when a non-empty accountId is provided,
+   * or the base STORAGE_KEY otherwise.
+   */
+  function getAccountStorageKey(accountId) {
+    if (typeof accountId === 'string') {
+      const trimmed = accountId.trim();
+      if (trimmed.length > 0) {
+        return STORAGE_KEY + '::' + trimmed;
+      }
+    }
+    return STORAGE_KEY;
+  }
+
+  /**
    * Loads and migrates state from storage safely (never throws on SecurityError or corrupt JSON).
    */
-  function loadState(storage) {
+  function loadState(storage, accountId) {
     try {
       const store = resolveDefaultStorage(storage);
       if (!store || typeof store.getItem !== 'function') {
         return createDefaultState();
       }
-      const raw = store.getItem(STORAGE_KEY);
+      const key = getAccountStorageKey(accountId);
+      const raw = store.getItem(key);
       if (!raw) {
         return createDefaultState();
       }
@@ -11311,7 +11367,7 @@
    * Saves state to storage safely (never throws on SecurityError or QuotaExceededError).
    * Returns true on success, false on failure.
    */
-  function saveState(state, storage) {
+  function saveState(state, storage, accountId) {
     try {
       const store = resolveDefaultStorage(storage);
       if (!store || typeof store.setItem !== 'function') {
@@ -11321,7 +11377,8 @@
       if (typeof payload !== 'string') {
         return false;
       }
-      store.setItem(STORAGE_KEY, payload);
+      const key = getAccountStorageKey(accountId);
+      store.setItem(key, payload);
       return true;
     } catch (_err) {
       return false;
@@ -11612,6 +11669,7 @@
     STORAGE_KEY: STORAGE_KEY,
     STATE_VERSION: STATE_VERSION,
     DEFAULT_USER_GOALS: DEFAULT_USER_GOALS,
+    getAccountStorageKey: getAccountStorageKey,
     createDefaultState: createDefaultState,
     migrateState: migrateState,
     loadState: loadState,
@@ -12758,6 +12816,1721 @@
     computeWeightChartDomain: computeWeightChartDomain,
     computeMetricChartDomain: computeMetricChartDomain,
     createPhotoStore: createPhotoStore
+  };
+});
+
+</script>
+  <script>
+/* src/core/cloudAuth.js */
+(function (root, factory) {
+  'use strict';
+  var api = factory(root);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.CloudAuth = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (rootObj) {
+  'use strict';
+
+  const CONFIG_KEY = 'eipcs_supabase_config_v1';
+  const SESSION_KEY = 'eipcs_supabase_session_v1';
+  const PHOTOS_BUCKET = 'progress-photos';
+  const VALID_USER_STATUSES = new Set(['approved', 'rejected', 'pending']);
+  const SAFE_PHOTO_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+
+  function isPlainObject(val) {
+    return val !== null && typeof val === 'object' && !Array.isArray(val);
+  }
+
+  function resolveGlobalScope() {
+    if (typeof globalThis !== 'undefined' && globalThis) return globalThis;
+    if (rootObj && typeof rootObj === 'object') return rootObj;
+    return {};
+  }
+
+  function resolveStorage(storage) {
+    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function' && typeof storage.removeItem === 'function') {
+      return storage;
+    }
+    try {
+      const g = resolveGlobalScope();
+      if (g && g.localStorage && typeof g.localStorage.getItem === 'function') {
+        return g.localStorage;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function resolveFetch(fetchImpl) {
+    if (typeof fetchImpl === 'function') return fetchImpl;
+    try {
+      const g = resolveGlobalScope();
+      if (g && typeof g.fetch === 'function') {
+        return g.fetch.bind(g);
+      }
+    } catch (_) {
+      // ignore
+    }
+    if (typeof fetch === 'function') return fetch;
+    return null;
+  }
+
+  function normalizeConfig(raw) {
+    if (!isPlainObject(raw)) return null;
+    const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : '';
+    const rawKey = typeof raw.anonKey === 'string' ? raw.anonKey.trim() : '';
+    if (!rawUrl || !rawKey || /\s/.test(rawKey)) return null;
+    if (!rawUrl.startsWith('https://')) return null;
+
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch (_) {
+      return null;
+    }
+    if (parsed.protocol !== 'https:' || !parsed.hostname) return null;
+
+    const cleanUrl = rawUrl.replace(/\/+$/, '');
+    return {
+      url: cleanUrl,
+      anonKey: rawKey
+    };
+  }
+
+  function getGlobalOverrideConfig() {
+    try {
+      const g = resolveGlobalScope();
+      if (g && g.EIPCS_SUPABASE_CONFIG) {
+        const normalized = normalizeConfig(g.EIPCS_SUPABASE_CONFIG);
+        if (normalized) return normalized;
+      }
+      if (rootObj && rootObj !== g && rootObj.EIPCS_SUPABASE_CONFIG) {
+        const normalizedRoot = normalizeConfig(rootObj.EIPCS_SUPABASE_CONFIG);
+        if (normalizedRoot) return normalizedRoot;
+      }
+    } catch (_) {
+      // ignore
+    }
+    return null;
+  }
+
+  function getConfig(storage) {
+    const globalCfg = getGlobalOverrideConfig();
+    if (globalCfg) return globalCfg;
+
+    const store = resolveStorage(storage);
+    if (!store) return null;
+
+    try {
+      const raw = store.getItem(CONFIG_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return normalizeConfig(parsed);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setConfig(config, storage) {
+    const normalized = normalizeConfig(config);
+    if (!normalized) {
+      return {
+        ok: false,
+        config: null,
+        error: 'Configuración de Supabase no válida. La URL debe empezar por https:// y la clave anonKey es obligatoria.'
+      };
+    }
+
+    const store = resolveStorage(storage);
+    if (!store) {
+      return {
+        ok: false,
+        config: null,
+        error: 'No hay almacenamiento local disponible para guardar la configuración.'
+      };
+    }
+
+    try {
+      store.setItem(CONFIG_KEY, JSON.stringify(normalized));
+      return { ok: true, config: normalized, error: null };
+    } catch (_) {
+      return {
+        ok: false,
+        config: null,
+        error: 'No se pudo guardar la configuración en el almacenamiento local.'
+      };
+    }
+  }
+
+  function clearConfig(storage) {
+    const store = resolveStorage(storage);
+    if (!store) return false;
+    try {
+      store.removeItem(CONFIG_KEY);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isConfigured(storage) {
+    return Boolean(getConfig(storage));
+  }
+
+  function parseDataUrlMime(dataUrl) {
+    if (typeof dataUrl !== 'string') return 'image/jpeg';
+    const match = /^data:([^;,]+);base64,/i.exec(dataUrl.trim());
+    return match && match[1] ? match[1].toLowerCase() : 'image/jpeg';
+  }
+
+  function dataUrlToBytes(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const trimmed = dataUrl.trim();
+    const match = /^data:[^;,]*;base64,([A-Za-z0-9+/=\s]+)$/i.exec(trimmed);
+    if (!match) return null;
+
+    const base64 = match[1].replace(/\s+/g, '');
+    if (!base64) return null;
+
+    try {
+      if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+        const buf = Buffer.from(base64, 'base64');
+        if (!buf || buf.length === 0) return null;
+        return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+      }
+      const g = resolveGlobalScope();
+      const atobFn = typeof atob === 'function' ? atob : (g && typeof g.atob === 'function' ? g.atob : null);
+      if (!atobFn) return null;
+      const binary = atobFn(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return bytes.length > 0 ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function sanitizePhotoId(photoId) {
+    if (typeof photoId !== 'string') return null;
+    const trimmed = photoId.trim();
+    if (!trimmed || trimmed.includes('..') || !SAFE_PHOTO_ID_RE.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  function extractRawErrorMessage(payload) {
+    if (!payload) return '';
+    if (typeof payload === 'string') return payload.trim();
+    if (isPlainObject(payload)) {
+      const candidates = [
+        payload.error_description,
+        payload.msg,
+        payload.message,
+        payload.hint,
+        payload.details,
+        payload.error
+      ];
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (typeof candidates[i] === 'string' && candidates[i].trim()) {
+          return candidates[i].trim();
+        }
+      }
+    }
+    return '';
+  }
+
+  function translateError(rawInput, status) {
+    const raw = extractRawErrorMessage(rawInput);
+    const code = isPlainObject(rawInput) && typeof rawInput.error_code === 'string'
+      ? rawInput.error_code.toLowerCase()
+      : (isPlainObject(rawInput) && typeof rawInput.error === 'string' ? rawInput.error.toLowerCase() : '');
+    const lower = (raw + ' ' + code).toLowerCase();
+
+    if (
+      lower.includes('failed to fetch') ||
+      lower.includes('networkerror') ||
+      lower.includes('network request failed') ||
+      lower.includes('econnrefused') ||
+      lower.includes('enotfound') ||
+      lower.includes('fetch failed') ||
+      lower.includes('aborterror') ||
+      lower.includes('timeout')
+    ) {
+      return 'Error de conexión con el servidor. Comprueba tu conexión e inténtalo de nuevo.';
+    }
+
+    if (
+      lower.includes('invalid login credentials') ||
+      lower.includes('invalid_credentials') ||
+      lower.includes('invalid_grant') && !lower.includes('refresh')
+    ) {
+      return 'Credenciales incorrectas. Revisa tu correo y contraseña.';
+    }
+
+    if (lower.includes('email not confirmed') || lower.includes('email_not_confirmed')) {
+      return 'Correo no confirmado. Revisa tu bandeja de entrada para activar tu cuenta.';
+    }
+
+    if (
+      lower.includes('user already registered') ||
+      lower.includes('user_already_exists') ||
+      lower.includes('already been registered')
+    ) {
+      return 'Este correo electrónico ya está registrado. Inicia sesión con tu cuenta.';
+    }
+
+    if (lower.includes('password should be at least') || lower.includes('weak_password')) {
+      return 'La contraseña es demasiado corta. Debe tener al menos 6 caracteres.';
+    }
+
+    if (lower.includes('unable to validate email') || lower.includes('invalid email')) {
+      return 'El formato del correo electrónico no es válido.';
+    }
+
+    if (
+      lower.includes('invalid refresh token') ||
+      lower.includes('refresh token not found') ||
+      lower.includes('session_not_found') ||
+      lower.includes('jwt expired')
+    ) {
+      return 'Tu sesión ha expirado. Vuelve a iniciar sesión.';
+    }
+
+    if (status === 429 || lower.includes('rate limit') || lower.includes('too many requests')) {
+      return 'Demasiados intentos. Espera unos segundos e inténtalo de nuevo.';
+    }
+
+    // Preserve explicit Spanish domain errors from Postgres RPCs
+    if (
+      lower.includes('solo los administradores') ||
+      lower.includes('no puede cambiar su propio estado') ||
+      lower.includes('estado no válido') ||
+      lower.includes('usuario no encontrado')
+    ) {
+      return raw;
+    }
+
+    if (
+      status === 403 ||
+      lower.includes('row-level security') ||
+      lower.includes('permission denied') ||
+      lower.includes('not authorized')
+    ) {
+      return 'No tienes permisos para realizar esta acción. Tu cuenta puede estar pendiente de aprobación.';
+    }
+
+    if (status === 401) {
+      return 'Sesión no válida o expirada. Vuelve a iniciar sesión.';
+    }
+
+    if (status === 404) {
+      return 'Recurso no encontrado en el servidor.';
+    }
+
+    if (status >= 500) {
+      return 'Error interno del servidor (HTTP ' + status + '). Inténtalo de nuevo más tarde.';
+    }
+
+    if (raw) return raw;
+    if (status) return 'Error de solicitud (HTTP ' + status + ').';
+    return 'Error de conexión inesperado.';
+  }
+
+  function normalizeSession(raw) {
+    if (!isPlainObject(raw) || typeof raw.access_token !== 'string' || !raw.access_token.trim()) {
+      return null;
+    }
+    let expiresAt = null;
+    if (typeof raw.expires_at === 'number' && Number.isFinite(raw.expires_at)) {
+      expiresAt = Math.floor(raw.expires_at);
+    } else if (typeof raw.expires_in === 'number' && Number.isFinite(raw.expires_in)) {
+      expiresAt = Math.floor(Date.now() / 1000) + Math.floor(raw.expires_in);
+    }
+
+    return {
+      access_token: raw.access_token,
+      refresh_token: typeof raw.refresh_token === 'string' && raw.refresh_token ? raw.refresh_token : null,
+      expires_at: expiresAt,
+      user: isPlainObject(raw.user) ? raw.user : null
+    };
+  }
+
+  async function safeParseResponse(res) {
+    if (!res) return null;
+    try {
+      if (typeof res.text === 'function') {
+        const text = await res.text();
+        if (!text) return null;
+        try {
+          return JSON.parse(text);
+        } catch (_) {
+          return text;
+        }
+      }
+      if (typeof res.json === 'function') {
+        return await res.json();
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function createClient(opts) {
+    const options = isPlainObject(opts) ? opts : {};
+    const storage = resolveStorage(options.storage);
+    const fetchFn = resolveFetch(options.fetchImpl);
+    const explicitConfig = options.config ? normalizeConfig(options.config) : null;
+
+    function getActiveConfig() {
+      if (explicitConfig) return explicitConfig;
+      return getConfig(storage);
+    }
+
+    function getSession() {
+      if (!storage) return null;
+      try {
+        const raw = storage.getItem(SESSION_KEY);
+        if (!raw) return null;
+        return normalizeSession(JSON.parse(raw));
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function clearSession() {
+      if (!storage) return false;
+      try {
+        storage.removeItem(SESSION_KEY);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function setSession(session) {
+      const normalized = normalizeSession(session);
+      if (!normalized) {
+        clearSession();
+        return null;
+      }
+      if (!storage) return normalized;
+      try {
+        storage.setItem(SESSION_KEY, JSON.stringify(normalized));
+      } catch (_) {
+        // best-effort storage write
+      }
+      return normalized;
+    }
+
+    async function rawRequest(path, init) {
+      const cfg = getActiveConfig();
+      if (!cfg) {
+        return {
+          ok: false,
+          status: 0,
+          data: null,
+          error: 'Supabase no está configurado. Introduce la URL del proyecto y la clave anonKey.'
+        };
+      }
+      if (!fetchFn) {
+        return {
+          ok: false,
+          status: 0,
+          data: null,
+          error: 'Error de conexión: fetch no está disponible en este entorno.'
+        };
+      }
+
+      const headers = Object.assign({ apikey: cfg.anonKey }, (init && init.headers) || {});
+      const fetchOpts = Object.assign({}, init, { headers });
+
+      let res;
+      try {
+        res = await fetchFn(cfg.url + path, fetchOpts);
+      } catch (err) {
+        return {
+          ok: false,
+          status: 0,
+          data: null,
+          error: translateError((err && err.message) || 'Failed to fetch', 0)
+        };
+      }
+
+      const data = await safeParseResponse(res);
+      const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 500);
+      if (!res.ok) {
+        return {
+          ok: false,
+          status,
+          data,
+          error: translateError(data, status)
+        };
+      }
+
+      return {
+        ok: true,
+        status,
+        data,
+        error: null
+      };
+    }
+
+    async function refreshSession() {
+      const current = getSession();
+      if (!current || !current.refresh_token) {
+        clearSession();
+        return {
+          ok: false,
+          session: null,
+          user: null,
+          error: 'Tu sesión ha expirado. Vuelve a iniciar sesión.'
+        };
+      }
+
+      const result = await rawRequest('/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: current.refresh_token })
+      });
+
+      if (!result.ok) {
+        if (result.status === 400 || result.status === 401 || result.status === 403) {
+          clearSession();
+        }
+        return {
+          ok: false,
+          session: null,
+          user: null,
+          error: result.error
+        };
+      }
+
+      const nextSession = setSession(result.data);
+      if (!nextSession) {
+        clearSession();
+        return {
+          ok: false,
+          session: null,
+          user: null,
+          error: 'No se pudo renovar la sesión. Vuelve a iniciar sesión.'
+        };
+      }
+
+      return {
+        ok: true,
+        session: nextSession,
+        user: nextSession.user,
+        error: null
+      };
+    }
+
+    async function authRequest(path, init) {
+      let session = getSession();
+      if (!session || !session.access_token) {
+        return {
+          ok: false,
+          status: 401,
+          data: null,
+          session: null,
+          error: 'Debes iniciar sesión para continuar.'
+        };
+      }
+
+      const headersWithAuth = Object.assign(
+        {},
+        (init && init.headers) || {},
+        { Authorization: 'Bearer ' + session.access_token }
+      );
+      let res = await rawRequest(path, Object.assign({}, init, { headers: headersWithAuth }));
+
+      if (!res.ok && res.status === 401 && session.refresh_token) {
+        const refreshed = await refreshSession();
+        if (refreshed.ok && refreshed.session && refreshed.session.access_token) {
+          session = refreshed.session;
+          const retryHeaders = Object.assign(
+            {},
+            (init && init.headers) || {},
+            { Authorization: 'Bearer ' + session.access_token }
+          );
+          res = await rawRequest(path, Object.assign({}, init, { headers: retryHeaders }));
+        } else {
+          return {
+            ok: false,
+            status: 401,
+            data: null,
+            session: null,
+            error: refreshed.error || 'Tu sesión ha expirado. Vuelve a iniciar sesión.'
+          };
+        }
+      }
+
+      return Object.assign({}, res, { session });
+    }
+
+    async function signUp(email, password, displayName) {
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const cleanPassword = typeof password === 'string' ? password : '';
+      const cleanName = typeof displayName === 'string' ? displayName.trim() : '';
+
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          needsEmailConfirm: false,
+          error: 'Introduce un correo electrónico válido.'
+        };
+      }
+      if (cleanPassword.length < 6) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          needsEmailConfirm: false,
+          error: 'La contraseña debe tener al menos 6 caracteres.'
+        };
+      }
+
+      const result = await rawRequest('/auth/v1/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPassword,
+          data: { display_name: cleanName }
+        })
+      });
+
+      if (!result.ok) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          needsEmailConfirm: false,
+          error: result.error
+        };
+      }
+
+      const payload = isPlainObject(result.data) ? result.data : {};
+      const sessionSource = isPlainObject(payload.session) ? payload.session : payload;
+      const savedSession = normalizeSession(sessionSource) ? setSession(sessionSource) : null;
+      const user = (savedSession && savedSession.user) || (isPlainObject(payload.user) ? payload.user : (payload.id ? payload : null));
+
+      return {
+        ok: true,
+        user,
+        session: savedSession,
+        needsEmailConfirm: !savedSession,
+        error: null
+      };
+    }
+
+    async function signIn(email, password) {
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const cleanPassword = typeof password === 'string' ? password : '';
+
+      if (!cleanEmail || !cleanPassword) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          error: 'Introduce tu correo y contraseña.'
+        };
+      }
+
+      const result = await rawRequest('/auth/v1/token?grant_type=password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: cleanPassword
+        })
+      });
+
+      if (!result.ok) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          error: result.error
+        };
+      }
+
+      const savedSession = setSession(result.data);
+      if (!savedSession) {
+        return {
+          ok: false,
+          user: null,
+          session: null,
+          error: 'Respuesta de inicio de sesión inválida.'
+        };
+      }
+
+      return {
+        ok: true,
+        user: savedSession.user,
+        session: savedSession,
+        error: null
+      };
+    }
+
+    async function signOut() {
+      const current = getSession();
+      if (current && current.access_token) {
+        try {
+          await rawRequest('/auth/v1/logout', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + current.access_token
+            }
+          });
+        } catch (_) {
+          // best-effort server logout
+        }
+      }
+      clearSession();
+      return { ok: true, error: null };
+    }
+
+    function getCurrentUserId(sessionObj) {
+      const s = sessionObj || getSession();
+      if (s && isPlainObject(s.user) && typeof s.user.id === 'string' && s.user.id.trim()) {
+        return s.user.id.trim();
+      }
+      return null;
+    }
+
+    async function getMyProfile() {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          profile: null,
+          error: 'Debes iniciar sesión para consultar tu perfil.'
+        };
+      }
+
+      const path = '/rest/v1/profiles?id=eq.' + encodeURIComponent(uid) + '&select=id,email,display_name,role,status,created_at';
+      const res = await authRequest(path, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+
+      if (!res.ok) {
+        return { ok: false, profile: null, error: res.error };
+      }
+
+      const profile = Array.isArray(res.data) ? (res.data[0] || null) : (isPlainObject(res.data) ? res.data : null);
+      return {
+        ok: true,
+        profile,
+        error: null
+      };
+    }
+
+    async function pullState() {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          state: null,
+          updatedAt: null,
+          error: 'Debes iniciar sesión para sincronizar tus datos.'
+        };
+      }
+
+      const path = '/rest/v1/user_app_state?user_id=eq.' + encodeURIComponent(uid) + '&select=state,updated_at';
+      const res = await authRequest(path, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          state: null,
+          updatedAt: null,
+          error: res.error
+        };
+      }
+
+      const row = Array.isArray(res.data) ? (res.data[0] || null) : (isPlainObject(res.data) ? res.data : null);
+      if (!row) {
+        return {
+          ok: true,
+          state: null,
+          updatedAt: null,
+          error: null
+        };
+      }
+
+      return {
+        ok: true,
+        state: row.state !== undefined ? row.state : null,
+        updatedAt: row.updated_at || null,
+        error: null
+      };
+    }
+
+    async function pushState(stateObj, updatedAt) {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          state: null,
+          updatedAt: null,
+          error: 'Debes iniciar sesión para guardar tus datos en la nube.'
+        };
+      }
+      if (!isPlainObject(stateObj)) {
+        return {
+          ok: false,
+          state: null,
+          updatedAt: null,
+          error: 'El estado a guardar debe ser un objeto válido.'
+        };
+      }
+
+      const ts = typeof updatedAt === 'string' && updatedAt.trim() ? updatedAt.trim() : new Date().toISOString();
+      const res = await authRequest('/rest/v1/user_app_state', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=representation'
+        },
+        body: JSON.stringify({
+          user_id: uid,
+          state: stateObj,
+          updated_at: ts
+        })
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          state: null,
+          updatedAt: null,
+          error: res.error
+        };
+      }
+
+      const row = Array.isArray(res.data) ? (res.data[0] || null) : (isPlainObject(res.data) ? res.data : null);
+      return {
+        ok: true,
+        state: row && row.state !== undefined ? row.state : stateObj,
+        updatedAt: (row && row.updated_at) || ts,
+        error: null
+      };
+    }
+
+    async function uploadPhoto(photoId, dataUrl) {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          path: null,
+          error: 'Debes iniciar sesión para subir fotos.'
+        };
+      }
+      const safeId = sanitizePhotoId(photoId);
+      if (!safeId) {
+        return {
+          ok: false,
+          path: null,
+          error: 'Identificador de foto no válido.'
+        };
+      }
+
+      let bytes = null;
+      let mimeType = 'image/jpeg';
+      if (dataUrl instanceof Uint8Array) {
+        bytes = dataUrl;
+      } else {
+        bytes = dataUrlToBytes(dataUrl);
+        mimeType = parseDataUrlMime(dataUrl);
+      }
+
+      if (!bytes || bytes.length === 0) {
+        return {
+          ok: false,
+          path: null,
+          error: 'Formato de imagen no válido.'
+        };
+      }
+
+      const objectPath = uid + '/' + safeId + '.jpg';
+      const urlPath = '/storage/v1/object/' + PHOTOS_BUCKET + '/' + encodeURIComponent(uid) + '/' + encodeURIComponent(safeId) + '.jpg';
+      const res = await authRequest(urlPath, {
+        method: 'POST',
+        headers: {
+          'Content-Type': mimeType,
+          'x-upsert': 'true'
+        },
+        body: bytes
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          path: null,
+          error: res.error
+        };
+      }
+
+      return {
+        ok: true,
+        path: objectPath,
+        error: null
+      };
+    }
+
+    async function getSignedPhotoUrl(photoId, expiresInSec) {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          signedUrl: null,
+          error: 'Debes iniciar sesión para ver fotos privadas.'
+        };
+      }
+      const safeId = sanitizePhotoId(photoId);
+      if (!safeId) {
+        return {
+          ok: false,
+          signedUrl: null,
+          error: 'Identificador de foto no válido.'
+        };
+      }
+
+      const cfg = getActiveConfig();
+      if (!cfg) {
+        return {
+          ok: false,
+          signedUrl: null,
+          error: 'Supabase no está configurado. Introduce la URL del proyecto y la clave anonKey.'
+        };
+      }
+
+      const expiresIn = Math.max(60, Math.floor(Number(expiresInSec) || 3600));
+      const urlPath = '/storage/v1/object/sign/' + PHOTOS_BUCKET + '/' + encodeURIComponent(uid) + '/' + encodeURIComponent(safeId) + '.jpg';
+      const res = await authRequest(urlPath, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({ expiresIn })
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          signedUrl: null,
+          error: res.error
+        };
+      }
+
+      const rawSigned = isPlainObject(res.data) ? (res.data.signedURL || res.data.signedUrl || '') : '';
+      if (typeof rawSigned !== 'string' || !rawSigned) {
+        return {
+          ok: false,
+          signedUrl: null,
+          error: 'El servidor no devolvió una URL firmada válida.'
+        };
+      }
+
+      let absoluteUrl = rawSigned;
+      if (!/^https?:\/\//i.test(rawSigned)) {
+        if (rawSigned.startsWith('/storage/v1/')) {
+          absoluteUrl = cfg.url + rawSigned;
+        } else {
+          absoluteUrl = cfg.url + '/storage/v1' + (rawSigned.startsWith('/') ? rawSigned : '/' + rawSigned);
+        }
+      }
+
+      return {
+        ok: true,
+        signedUrl: absoluteUrl,
+        error: null
+      };
+    }
+
+    async function deletePhoto(photoId) {
+      const uid = getCurrentUserId();
+      if (!uid) {
+        return {
+          ok: false,
+          path: null,
+          error: 'Debes iniciar sesión para eliminar fotos.'
+        };
+      }
+      const safeId = sanitizePhotoId(photoId);
+      if (!safeId) {
+        return {
+          ok: false,
+          path: null,
+          error: 'Identificador de foto no válido.'
+        };
+      }
+
+      const objectPath = uid + '/' + safeId + '.jpg';
+      const urlPath = '/storage/v1/object/' + PHOTOS_BUCKET + '/' + encodeURIComponent(uid) + '/' + encodeURIComponent(safeId) + '.jpg';
+      const res = await authRequest(urlPath, {
+        method: 'DELETE'
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          path: null,
+          error: res.error
+        };
+      }
+
+      return {
+        ok: true,
+        path: objectPath,
+        error: null
+      };
+    }
+
+    async function adminListProfiles() {
+      const res = await authRequest('/rest/v1/rpc/admin_list_profiles', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: '{}'
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          profiles: [],
+          error: res.error
+        };
+      }
+
+      return {
+        ok: true,
+        profiles: Array.isArray(res.data) ? res.data : [],
+        error: null
+      };
+    }
+
+    async function adminSetUserStatus(targetUserId, newStatus) {
+      const cleanId = typeof targetUserId === 'string' ? targetUserId.trim() : '';
+      if (!cleanId) {
+        return {
+          ok: false,
+          profile: null,
+          error: 'Identificador de usuario no válido.'
+        };
+      }
+      if (!VALID_USER_STATUSES.has(newStatus)) {
+        return {
+          ok: false,
+          profile: null,
+          error: 'Estado no válido. Debe ser approved, rejected o pending.'
+        };
+      }
+
+      const res = await authRequest('/rest/v1/rpc/admin_set_user_status', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({
+          p_user_id: cleanId,
+          p_status: newStatus
+        })
+      });
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          profile: null,
+          error: res.error
+        };
+      }
+
+      const profile = Array.isArray(res.data) ? (res.data[0] || null) : (isPlainObject(res.data) ? res.data : null);
+      return {
+        ok: true,
+        profile,
+        error: null
+      };
+    }
+
+    return {
+      getSession,
+      setSession,
+      clearSession,
+      signUp,
+      signIn,
+      refreshSession,
+      signOut,
+      getMyProfile,
+      pullState,
+      pushState,
+      uploadPhoto,
+      getSignedPhotoUrl,
+      deletePhoto,
+      adminListProfiles,
+      adminSetUserStatus
+    };
+  }
+
+  return {
+    CONFIG_KEY,
+    SESSION_KEY,
+    PHOTOS_BUCKET,
+    getConfig,
+    setConfig,
+    clearConfig,
+    isConfigured,
+    dataUrlToBytes,
+    translateError,
+    createClient
+  };
+});
+
+</script>
+  <script>
+/* src/core/mediaProcessor.js */
+(function (root, factory) {
+  'use strict';
+  var api = factory(root);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.MediaProcessor = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (root) {
+  'use strict';
+
+  var HEIC2ANY_CDN_URL = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
+  var DEFAULT_LOAD_TIMEOUT_MS = 12000;
+  var HEIC_MIME_RE = /image\/(heic|heif)/i;
+  var HEIC_EXT_RE = /\.(heic|heif)$/i;
+  var SUPPORTED_EXT_RE = /\.(jpe?g|png|webp|gif|bmp|avif|svg|heic|heif)$/i;
+  var SVG_MIME_RE = /image\/svg\+xml/i;
+  var SVG_EXT_RE = /\.svg$/i;
+
+  var EXT_MIME_MAP = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    svg: 'image/svg+xml',
+    heic: 'image/heic',
+    heif: 'image/heif'
+  };
+
+  var cachedHeicLoaderPromise = null;
+
+  function isHeicFile(file) {
+    if (!file || typeof file !== 'object') return false;
+    var type = typeof file.type === 'string' ? file.type.trim() : '';
+    var name = typeof file.name === 'string' ? file.name.trim() : '';
+    return HEIC_MIME_RE.test(type) || HEIC_EXT_RE.test(name);
+  }
+
+  function isSupportedImageFile(file) {
+    if (!file || typeof file !== 'object') return false;
+    if (isHeicFile(file)) return true;
+    var type = typeof file.type === 'string' ? file.type.trim() : '';
+    if (/^image\//i.test(type)) return true;
+    var name = typeof file.name === 'string' ? file.name.trim() : '';
+    return SUPPORTED_EXT_RE.test(name);
+  }
+
+  function isSvgFile(file) {
+    if (!file || typeof file !== 'object') return false;
+    var type = typeof file.type === 'string' ? file.type.trim() : '';
+    var name = typeof file.name === 'string' ? file.name.trim() : '';
+    return SVG_MIME_RE.test(type) || SVG_EXT_RE.test(name);
+  }
+
+  function inferMimeFromFilename(name) {
+    if (typeof name !== 'string') return '';
+    var match = /\.([a-z0-9]+)$/i.exec(name.trim());
+    if (!match) return '';
+    var ext = match[1].toLowerCase();
+    return EXT_MIME_MAP[ext] || '';
+  }
+
+  function fixDataUrlMime(dataUrl, preferredMime) {
+    if (typeof dataUrl !== 'string' || !dataUrl) return '';
+    if (/^data:image\//i.test(dataUrl)) return dataUrl;
+    if (!preferredMime || !/^image\//i.test(preferredMime)) return dataUrl;
+    if (/^data:(?:application\/octet-stream|text\/plain|)(;base64,|,)/i.test(dataUrl)) {
+      return dataUrl.replace(/^data:(?:application\/octet-stream|text\/plain|)(;base64,|,)/i, 'data:' + preferredMime + '$1');
+    }
+    return dataUrl;
+  }
+
+  function generatePhotoId() {
+    return 'ph-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function getGlobalHeic2Any() {
+    if (typeof window !== 'undefined' && typeof window.heic2any === 'function') {
+      return window.heic2any;
+    }
+    if (root && typeof root.heic2any === 'function') {
+      return root.heic2any;
+    }
+    if (typeof globalThis !== 'undefined' && typeof globalThis.heic2any === 'function') {
+      return globalThis.heic2any;
+    }
+    return null;
+  }
+
+  function loadHeicDecoder(opts) {
+    var options = (opts && typeof opts === 'object') ? opts : {};
+    var existing = getGlobalHeic2Any();
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
+    if (cachedHeicLoaderPromise) {
+      return cachedHeicLoaderPromise;
+    }
+
+    var doc = options.document || (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.createElement !== 'function') {
+      return Promise.resolve(null);
+    }
+    var mountTarget = doc.head || doc.body || doc.documentElement;
+    if (!mountTarget || typeof mountTarget.appendChild !== 'function') {
+      return Promise.resolve(null);
+    }
+
+    var src = (typeof options.src === 'string' && options.src.trim()) ? options.src.trim() : HEIC2ANY_CDN_URL;
+    var timeoutMs = (typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0)
+      ? options.timeoutMs
+      : DEFAULT_LOAD_TIMEOUT_MS;
+
+    cachedHeicLoaderPromise = new Promise(function (resolve) {
+      var settled = false;
+      var timer = null;
+
+      function finish(fn) {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (typeof fn !== 'function') {
+          cachedHeicLoaderPromise = null;
+          resolve(null);
+        } else {
+          resolve(fn);
+        }
+      }
+
+      try {
+        var script = doc.createElement('script');
+        script.async = true;
+        script.src = src;
+        script.onload = function () {
+          finish(getGlobalHeic2Any());
+        };
+        script.onerror = function () {
+          finish(null);
+        };
+        timer = setTimeout(function () {
+          finish(null);
+        }, timeoutMs);
+        mountTarget.appendChild(script);
+      } catch (_err) {
+        finish(null);
+      }
+    });
+
+    return cachedHeicLoaderPromise;
+  }
+
+  function uint8ToBase64(bytes) {
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(bytes).toString('base64');
+    }
+    var binary = '';
+    var chunkSize = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunkSize) {
+      var slice = bytes.subarray(i, i + chunkSize);
+      binary += String.fromCharCode.apply(null, slice);
+    }
+    if (typeof btoa === 'function') {
+      return btoa(binary);
+    }
+    return '';
+  }
+
+  function readBlobAsDataUrl(blob, fallbackMime) {
+    return new Promise(function (resolve) {
+      if (!blob || typeof blob !== 'object') {
+        resolve('');
+        return;
+      }
+
+      var preferredMime = (typeof blob.type === 'string' && /^image\//i.test(blob.type.trim()))
+        ? blob.type.trim()
+        : (fallbackMime || inferMimeFromFilename(blob.name) || '');
+
+      if (typeof FileReader !== 'undefined') {
+        try {
+          var reader = new FileReader();
+          reader.onerror = function () { resolve(''); };
+          reader.onload = function () {
+            var res = typeof reader.result === 'string' ? reader.result : '';
+            resolve(fixDataUrlMime(res, preferredMime));
+          };
+          reader.readAsDataURL(blob);
+          return;
+        } catch (_frErr) {
+          // Fall through to arrayBuffer/text strategies
+        }
+      }
+
+      if (typeof blob.arrayBuffer === 'function') {
+        Promise.resolve(blob.arrayBuffer()).then(function (ab) {
+          if (!ab) {
+            resolve('');
+            return;
+          }
+          var bytes = new Uint8Array(ab);
+          var b64 = uint8ToBase64(bytes);
+          if (!b64 && bytes.length > 0) {
+            resolve('');
+            return;
+          }
+          var mime = preferredMime || (typeof blob.type === 'string' && blob.type.trim()) || 'application/octet-stream';
+          resolve(fixDataUrlMime('data:' + mime + ';base64,' + b64, preferredMime));
+        }).catch(function () {
+          resolve('');
+        });
+        return;
+      }
+
+      if (typeof blob.dataUrl === 'string' && blob.dataUrl) {
+        resolve(fixDataUrlMime(blob.dataUrl, preferredMime));
+        return;
+      }
+
+      resolve('');
+    });
+  }
+
+  function renderImageToCanvas(imgOrBitmap, maxDim, quality, createCanvasFn) {
+    if (!imgOrBitmap || typeof imgOrBitmap !== 'object') return null;
+    var srcW = Number(imgOrBitmap.naturalWidth || imgOrBitmap.width || 0);
+    var srcH = Number(imgOrBitmap.naturalHeight || imgOrBitmap.height || 0);
+    if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+      return null;
+    }
+
+    var limit = (typeof maxDim === 'number' && Number.isFinite(maxDim) && maxDim > 0) ? maxDim : 280;
+    var q = (typeof quality === 'number' && Number.isFinite(quality) && quality > 0 && quality <= 1) ? quality : 0.72;
+    var scale = Math.min(1, limit / Math.max(srcW, srcH));
+    var targetW = Math.max(1, Math.round(srcW * scale));
+    var targetH = Math.max(1, Math.round(srcH * scale));
+
+    var canvas = null;
+    try {
+      if (typeof createCanvasFn === 'function') {
+        canvas = createCanvasFn(targetW, targetH);
+      } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        canvas = document.createElement('canvas');
+      }
+    } catch (_eCanvas) {
+      canvas = null;
+    }
+
+    if (!canvas || typeof canvas.getContext !== 'function' || typeof canvas.toDataURL !== 'function') {
+      return null;
+    }
+
+    try {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      var ctx = canvas.getContext('2d');
+      if (!ctx || typeof ctx.drawImage !== 'function') {
+        return null;
+      }
+
+      var isTiny = targetW <= 4 && targetH <= 4;
+      if (!isTiny && typeof ctx.fillRect === 'function') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+
+      ctx.drawImage(imgOrBitmap, 0, 0, targetW, targetH);
+
+      var dataUrl = '';
+      if (!isTiny) {
+        try {
+          dataUrl = canvas.toDataURL('image/jpeg', q);
+        } catch (_eJpeg) {
+          dataUrl = '';
+        }
+      }
+
+      if (!dataUrl || !/^data:image\/jpeg/i.test(dataUrl)) {
+        try {
+          var pngUrl = canvas.toDataURL('image/png');
+          if (typeof pngUrl === 'string' && /^data:image\//i.test(pngUrl)) {
+            dataUrl = pngUrl;
+          }
+        } catch (_ePng) {
+          dataUrl = '';
+        }
+      }
+
+      if (!dataUrl || !/^data:image\//i.test(dataUrl)) {
+        return null;
+      }
+
+      return {
+        dataUrl: dataUrl,
+        width: targetW,
+        height: targetH
+      };
+    } catch (_eDraw) {
+      return null;
+    }
+  }
+
+  function generateThumbnailFromImage(imgOrBitmap, maxDimOrOpts, qualityArg) {
+    var maxDim = 280;
+    var quality = 0.72;
+    var createCanvasFn = null;
+
+    if (typeof maxDimOrOpts === 'number') {
+      maxDim = maxDimOrOpts;
+      if (typeof qualityArg === 'number') quality = qualityArg;
+    } else if (maxDimOrOpts && typeof maxDimOrOpts === 'object') {
+      if (typeof maxDimOrOpts.maxDim === 'number') maxDim = maxDimOrOpts.maxDim;
+      if (typeof maxDimOrOpts.maxThumbDim === 'number') maxDim = maxDimOrOpts.maxThumbDim;
+      if (typeof maxDimOrOpts.quality === 'number') quality = maxDimOrOpts.quality;
+      if (typeof maxDimOrOpts.thumbQuality === 'number') quality = maxDimOrOpts.thumbQuality;
+      if (typeof maxDimOrOpts.createCanvas === 'function') createCanvasFn = maxDimOrOpts.createCanvas;
+    }
+
+    var rendered = renderImageToCanvas(imgOrBitmap, maxDim, quality, createCanvasFn);
+    return rendered ? rendered.dataUrl : null;
+  }
+
+  function decodeBlobWithImageElement(blob, opts, fallbackMime) {
+    return new Promise(function (resolve) {
+      var ImageCtor = (opts && typeof opts.Image === 'function')
+        ? opts.Image
+        : (typeof Image !== 'undefined' ? Image : null);
+
+      if (!ImageCtor) {
+        resolve(null);
+        return;
+      }
+
+      var objectUrl = '';
+      var urlApi = (opts && opts.URL) || (typeof URL !== 'undefined' ? URL : null);
+
+      function startWithSrc(srcUrl) {
+        if (!srcUrl) {
+          resolve(null);
+          return;
+        }
+        try {
+          var img = new ImageCtor();
+          var settled = false;
+          function cleanupUrl() {
+            if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === 'function') {
+              try { urlApi.revokeObjectURL(objectUrl); } catch (_eRev) {}
+              objectUrl = '';
+            }
+          }
+          img.onload = function () {
+            if (settled) return;
+            settled = true;
+            var w = Number(img.naturalWidth || img.width || 0);
+            var h = Number(img.naturalHeight || img.height || 0);
+            cleanupUrl();
+            if (w > 0 && h > 0) {
+              resolve({
+                source: img,
+                width: w,
+                height: h,
+                cleanup: function () {}
+              });
+            } else {
+              resolve(null);
+            }
+          };
+          img.onerror = function () {
+            if (settled) return;
+            settled = true;
+            cleanupUrl();
+            resolve(null);
+          };
+          img.src = srcUrl;
+        } catch (_eImg) {
+          if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === 'function') {
+            try { urlApi.revokeObjectURL(objectUrl); } catch (_eRev2) {}
+          }
+          resolve(null);
+        }
+      }
+
+      if (urlApi && typeof urlApi.createObjectURL === 'function') {
+        try {
+          objectUrl = urlApi.createObjectURL(blob);
+          if (objectUrl) {
+            startWithSrc(objectUrl);
+            return;
+          }
+        } catch (_eObjUrl) {
+          objectUrl = '';
+        }
+      }
+
+      readBlobAsDataUrl(blob, fallbackMime).then(function (dataUrl) {
+        startWithSrc(dataUrl);
+      });
+    });
+  }
+
+  function decodeBlobNatively(blob, opts, fallbackMime) {
+    var createBitmapFn = (opts && typeof opts.createImageBitmap === 'function')
+      ? opts.createImageBitmap
+      : (typeof createImageBitmap === 'function' ? createImageBitmap : null);
+
+    var bitmapPromise = Promise.resolve(null);
+    if (createBitmapFn) {
+      bitmapPromise = new Promise(function (resolve) {
+        try {
+          Promise.resolve(createBitmapFn(blob)).then(function (bitmap) {
+            if (bitmap && Number(bitmap.width) > 0 && Number(bitmap.height) > 0) {
+              resolve({
+                source: bitmap,
+                width: Number(bitmap.width),
+                height: Number(bitmap.height),
+                cleanup: function () {
+                  if (typeof bitmap.close === 'function') {
+                    try { bitmap.close(); } catch (_eClose) {}
+                  }
+                }
+              });
+            } else {
+              if (bitmap && typeof bitmap.close === 'function') {
+                try { bitmap.close(); } catch (_eClose2) {}
+              }
+              resolve(null);
+            }
+          }).catch(function () {
+            resolve(null);
+          });
+        } catch (_eBmp) {
+          resolve(null);
+        }
+      });
+    }
+
+    return bitmapPromise.then(function (decodedBitmap) {
+      if (decodedBitmap) return decodedBitmap;
+      return decodeBlobWithImageElement(blob, opts, fallbackMime);
+    });
+  }
+
+  function processImageFile(file, opts) {
+    var options = (opts && typeof opts === 'object') ? opts : {};
+    var maxFullDim = (typeof options.maxFullDim === 'number' && Number.isFinite(options.maxFullDim) && options.maxFullDim > 0)
+      ? options.maxFullDim
+      : 1280;
+    var fullQuality = (typeof options.fullQuality === 'number' && Number.isFinite(options.fullQuality))
+      ? options.fullQuality
+      : 0.80;
+    var maxThumbDim = (typeof options.maxThumbDim === 'number' && Number.isFinite(options.maxThumbDim) && options.maxThumbDim > 0)
+      ? options.maxThumbDim
+      : 280;
+    var thumbQuality = (typeof options.thumbQuality === 'number' && Number.isFinite(options.thumbQuality))
+      ? options.thumbQuality
+      : 0.72;
+    var heicConverter = typeof options.heicConverter === 'function' ? options.heicConverter : null;
+
+    if (!isSupportedImageFile(file)) {
+      return Promise.resolve({
+        ok: false,
+        error: 'Formato de archivo no compatible.'
+      });
+    }
+
+    var id = generatePhotoId();
+    var name = (typeof file.name === 'string' && file.name.trim()) ? file.name.trim() : 'foto.jpg';
+
+    if (isSvgFile(file)) {
+      return readBlobAsDataUrl(file, 'image/svg+xml').then(function (svgDataUrl) {
+        if (!svgDataUrl || !/^data:image\/svg\+xml/i.test(svgDataUrl)) {
+          return {
+            ok: false,
+            error: 'No se pudo leer la imagen SVG.'
+          };
+        }
+        return {
+          ok: true,
+          id: id,
+          name: name,
+          label: '',
+          dataUrl: svgDataUrl,
+          thumbDataUrl: svgDataUrl,
+          mimeType: 'image/svg+xml'
+        };
+      });
+    }
+
+    var isHeic = isHeicFile(file);
+    var preferredMime = (!isHeic && typeof file.type === 'string' && /^image\//i.test(file.type.trim()))
+      ? file.type.trim()
+      : (isHeic ? 'image/jpeg' : (inferMimeFromFilename(name) || 'image/jpeg'));
+
+    var workingBlob = file;
+    var convertedFromHeic = false;
+
+    return decodeBlobNatively(file, options, preferredMime).then(function (decoded) {
+      if (decoded) {
+        return { decoded: decoded, failedHeic: null };
+      }
+
+      if (!isHeic) {
+        return { decoded: null, failedHeic: null };
+      }
+
+      var converterPromise = heicConverter
+        ? Promise.resolve(heicConverter)
+        : loadHeicDecoder(options);
+
+      return converterPromise.then(function (converter) {
+        if (typeof converter !== 'function') {
+          return {
+            decoded: null,
+            failedHeic: {
+              ok: false,
+              isHeicUnsupported: true,
+              error: 'No se pudo convertir la foto HEIC sin conexión. Conéctate a internet o guárdala como JPG.'
+            }
+          };
+        }
+
+        return Promise.resolve().then(function () {
+          return converter({ blob: file, toType: 'image/jpeg', quality: 0.85 });
+        }).then(function (converted) {
+          var jpegBlob = Array.isArray(converted) ? converted[0] : converted;
+          if (!jpegBlob || typeof jpegBlob !== 'object') {
+            return {
+              decoded: null,
+              failedHeic: {
+                ok: false,
+                isHeicUnsupported: true,
+                error: 'No se pudo convertir la foto HEIC sin conexión. Conéctate a internet o guárdala como JPG.'
+              }
+            };
+          }
+          workingBlob = jpegBlob;
+          convertedFromHeic = true;
+          return decodeBlobNatively(workingBlob, options, 'image/jpeg').then(function (decodedJpeg) {
+            return { decoded: decodedJpeg, failedHeic: null };
+          });
+        }).catch(function () {
+          return {
+            decoded: null,
+            failedHeic: {
+              ok: false,
+              isHeicUnsupported: true,
+              error: 'No se pudo convertir la foto HEIC sin conexión. Conéctate a internet o guárdala como JPG.'
+            }
+          };
+        });
+      });
+    }).then(function (stepResult) {
+      if (stepResult.failedHeic) {
+        return stepResult.failedHeic;
+      }
+
+      var decoded = stepResult.decoded;
+      if (decoded) {
+        var fullRendered = null;
+        var thumbRendered = null;
+        try {
+          fullRendered = renderImageToCanvas(decoded.source, maxFullDim, fullQuality, options.createCanvas);
+          thumbRendered = renderImageToCanvas(decoded.source, maxThumbDim, thumbQuality, options.createCanvas);
+        } finally {
+          if (typeof decoded.cleanup === 'function') {
+            decoded.cleanup();
+          }
+        }
+
+        if (fullRendered && fullRendered.dataUrl) {
+          return {
+            ok: true,
+            id: id,
+            name: name,
+            label: '',
+            dataUrl: fullRendered.dataUrl,
+            thumbDataUrl: (thumbRendered && thumbRendered.dataUrl) ? thumbRendered.dataUrl : fullRendered.dataUrl,
+            width: fullRendered.width,
+            height: fullRendered.height,
+            convertedFromHeic: convertedFromHeic
+          };
+        }
+      }
+
+      // Minimal-environment fallback (standard JPG/PNG/WebP or already-converted HEIC->JPEG Blob)
+      var fallbackMime = convertedFromHeic ? 'image/jpeg' : preferredMime;
+      return readBlobAsDataUrl(workingBlob, fallbackMime).then(function (rawDataUrl) {
+        var fixedUrl = fixDataUrlMime(rawDataUrl, fallbackMime);
+        if (!fixedUrl || !/^data:image\//i.test(fixedUrl)) {
+          return {
+            ok: false,
+            error: 'No se pudo procesar la imagen seleccionada.'
+          };
+        }
+        return {
+          ok: true,
+          id: id,
+          name: name,
+          label: '',
+          dataUrl: fixedUrl,
+          thumbDataUrl: fixedUrl,
+          width: decoded ? decoded.width : null,
+          height: decoded ? decoded.height : null,
+          convertedFromHeic: convertedFromHeic
+        };
+      });
+    });
+  }
+
+  return {
+    isHeicFile: isHeicFile,
+    isSupportedImageFile: isSupportedImageFile,
+    generateThumbnailFromImage: generateThumbnailFromImage,
+    processImageFile: processImageFile,
+    loadHeicDecoder: loadHeicDecoder
   };
 });
 
@@ -15081,7 +16854,7 @@
     if (typeof url !== 'string') return false;
     var trimmed = url.trim();
     if (!trimmed) return false;
-    return /^(blob:|data:image\/|https?:\/\/|\/)/i.test(trimmed);
+    return /^(blob:|data:image\/|https?:\/\/|\/(?!\/))/i.test(trimmed);
   }
 
   function getDeltaBadgeClass(delta) {
@@ -15378,6 +17151,20 @@
     );
   }
 
+  function resolveSafePreviewUrl(photoUrls, photoId, ph) {
+    var candidates = [
+      (photoUrls && typeof photoUrls[photoId] === 'string') ? photoUrls[photoId] : '',
+      (ph && typeof ph.thumbDataUrl === 'string') ? ph.thumbDataUrl : '',
+      (ph && typeof ph.dataUrl === 'string') ? ph.dataUrl : ''
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      if (isSafeImageUrl(candidates[i])) {
+        return candidates[i].trim();
+      }
+    }
+    return '';
+  }
+
   function renderPhotoGallery(review, ctx) {
     var photos = Array.isArray(review.photos) ? review.photos : [];
     if (photos.length === 0) return '';
@@ -15392,17 +17179,24 @@
       if (!ph || typeof ph !== 'object') continue;
       var photoId = String(ph.id || ('photo-' + i));
       var label = ph.label || ph.name || ('Foto ' + (i + 1));
-      var candidateUrl = (typeof photoUrls[photoId] === 'string' && photoUrls[photoId])
-        ? photoUrls[photoId]
-        : (typeof ph.dataUrl === 'string' ? ph.dataUrl : '');
-      var safeUrl = isSafeImageUrl(candidateUrl) ? candidateUrl.trim() : '';
+      var safeUrl = resolveSafePreviewUrl(photoUrls, photoId, ph);
 
       var mediaHtml = safeUrl
-        ? ('<img data-photo-id="' + esc(photoId) + '" src="' + esc(safeUrl) + '" alt="' + esc(label) + '" loading="lazy" class="w-full h-24 sm:h-28 object-cover rounded-lg bg-slate-100" />')
+        ? (
+          '<div class="relative aspect-[4/3] w-full overflow-hidden rounded-lg bg-slate-100">' +
+            '<img data-photo-id="' + esc(photoId) + '" src="' + esc(safeUrl) + '" alt="' + esc(label) + '" loading="lazy" class="w-full h-full object-cover rounded-lg bg-slate-100 group-hover:scale-[1.03] transition-transform duration-200" />' +
+            '<div class="pointer-events-none absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/20 transition-colors duration-200 flex items-center justify-center">' +
+              '<span class="opacity-0 group-hover:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-900/75 text-white text-[10px] font-semibold shadow-xs">' +
+                '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>' +
+                'Ampliar' +
+              '</span>' +
+            '</div>' +
+          '</div>'
+        )
         : (
-          '<div data-photo-placeholder="' + esc(photoId) + '" class="w-full h-24 sm:h-28 rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 px-2 text-center">' +
-            '<svg class="w-5 h-5 mb-1 text-slate-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>' +
-            '<span class="text-[11px] font-medium text-slate-500">Cargando foto…</span>' +
+          '<div data-photo-placeholder="' + esc(photoId) + '" class="aspect-[4/3] w-full rounded-lg bg-slate-100 border border-slate-200/80 animate-pulse flex flex-col items-center justify-center gap-1.5 px-2 text-center">' +
+            '<div class="w-10 h-1.5 rounded-full bg-slate-300/80"></div>' +
+            '<span class="text-[11px] font-medium text-slate-500">Cargando preview…</span>' +
           '</div>'
         );
 
@@ -16708,6 +18502,15 @@
     );
   }
 
+  function resolveFirstSafeUrl(candidates) {
+    for (var i = 0; i < candidates.length; i++) {
+      if (isSafeImageUrl(candidates[i])) {
+        return candidates[i].trim();
+      }
+    }
+    return '';
+  }
+
   function renderReviewPhotosListInner(photos, deps) {
     var d = deps && typeof deps === 'object' ? deps : {};
     var fmt = getFmt(d);
@@ -16715,26 +18518,37 @@
     var photoUrls = (d.photoUrls && typeof d.photoUrls === 'object') ? d.photoUrls : {};
     var list = Array.isArray(photos) ? photos : [];
 
+    var processingHtml = d.processingPhotos
+      ? (
+        '<div data-testid="review-photos-processing" role="status" class="mb-2 px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-semibold text-indigo-700 flex items-center gap-2">' +
+          '<span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse shrink-0" aria-hidden="true"></span>' +
+          '<span>Procesando / convirtiendo fotos…</span>' +
+        '</div>'
+      )
+      : '';
+
     if (list.length === 0) {
-      return '<p class="text-xs text-slate-500">Sin fotos adjuntas todavía. Puedes subir una o varias imágenes (frente, perfil, espalda…).</p>';
+      return processingHtml + '<p class="text-xs text-slate-500">Sin fotos adjuntas todavía. Puedes subir una o varias imágenes (frente, perfil, espalda…).</p>';
     }
 
     return (
+      processingHtml +
       '<div class="space-y-2">' +
         list.map(function (photo, idx) {
           if (!photo || typeof photo !== 'object') return '';
           var pid = String(photo.id || ('ph-' + idx));
-          var candidateUrl = (typeof photo.dataUrl === 'string' && photo.dataUrl)
-            ? photo.dataUrl
-            : (typeof photoUrls[pid] === 'string' ? photoUrls[pid] : '');
-          var safeUrl = isSafeImageUrl(candidateUrl) ? candidateUrl.trim() : '';
+          var safeUrl = resolveFirstSafeUrl([
+            typeof photo.thumbDataUrl === 'string' ? photo.thumbDataUrl : '',
+            typeof photoUrls[pid] === 'string' ? photoUrls[pid] : '',
+            typeof photo.dataUrl === 'string' ? photo.dataUrl : ''
+          ]);
           var labelVal = typeof photo.label === 'string' ? photo.label : '';
           var altText = labelVal || photo.name || ('Foto ' + (idx + 1));
 
           var thumbHtml = safeUrl
-            ? ('<img src="' + esc(safeUrl) + '" alt="' + esc(altText) + '" class="w-14 h-14 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100" />')
+            ? ('<img src="' + esc(safeUrl) + '" alt="' + esc(altText) + '" class="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100" />')
             : (
-              '<div class="w-14 h-14 rounded-lg border border-dashed border-slate-300 bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">' +
+              '<div class="w-16 h-16 rounded-lg border border-dashed border-slate-300 bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">' +
                 '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>' +
               '</div>'
             );
@@ -16762,6 +18576,9 @@
     var isEditing = Boolean(modalState.editingReviewId);
     var medidas = (modalState.medidas && typeof modalState.medidas === 'object') ? modalState.medidas : {};
     var photos = Array.isArray(modalState.photos) ? modalState.photos : [];
+    var photoDeps = Object.assign({}, d, {
+      processingPhotos: Boolean(modalState.processingPhotos || d.processingPhotos)
+    });
 
     var measureInputsHtml = REVIEW_MEASURE_FIELDS.map(function (fld) {
       var val = safeOptionalMetricValue(medidas[fld.key]);
@@ -16813,10 +18630,10 @@
             '<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">' +
               '<div class="flex flex-wrap items-center justify-between gap-2">' +
                 '<label for="review-photos-input" class="text-xs font-bold text-slate-700">Fotos de progreso</label>' +
-                '<input id="review-photos-input" type="file" accept="image/*" multiple data-testid="review-photos-input" data-action="review-photos-upload" class="text-xs text-slate-600 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-indigo-200 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />' +
+                '<input id="review-photos-input" type="file" accept="image/*,.heic,.heif" multiple data-testid="review-photos-input" data-action="review-photos-upload" class="text-xs text-slate-600 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-indigo-200 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />' +
               '</div>' +
               '<div data-testid="review-photos-list">' +
-                renderReviewPhotosListInner(photos, d) +
+                renderReviewPhotosListInner(photos, photoDeps) +
               '</div>' +
             '</div>' +
 
@@ -16853,12 +18670,12 @@
     };
 
     var pid = current && current.id ? String(current.id) : '';
-    var candidateUrl = (current && typeof current.url === 'string' && current.url)
-      ? current.url
-      : ((current && typeof current.dataUrl === 'string' && current.dataUrl)
-        ? current.dataUrl
-        : (pid && typeof photoUrls[pid] === 'string' ? photoUrls[pid] : ''));
-    var safeUrl = isSafeImageUrl(candidateUrl) ? candidateUrl.trim() : '';
+    var safeUrl = resolveFirstSafeUrl([
+      pid && typeof photoUrls[pid] === 'string' ? photoUrls[pid] : '',
+      current && typeof current.dataUrl === 'string' ? current.dataUrl : '',
+      current && typeof current.url === 'string' ? current.url : '',
+      current && typeof current.thumbDataUrl === 'string' ? current.thumbDataUrl : ''
+    ]);
 
     var labelText = (current && (current.label || current.name)) ? String(current.label || current.name) : 'Foto de progreso';
     var dateText = formatDateES(lightboxState.fecha || '');
@@ -17082,6 +18899,633 @@
 
 </script>
   <script>
+/* src/ui/authModals.js */
+(function (root, factory) {
+  'use strict';
+  var fmtMod = null;
+
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+    try { fmtMod = require('./formatters.js'); } catch (_e1) { fmtMod = null; }
+  } else if (root && root.EIPCS) {
+    fmtMod = root.EIPCS.Formatters || null;
+  }
+
+  var api = factory(fmtMod);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.AuthModals = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (Formatters) {
+  'use strict';
+
+  function fallbackEscapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getEsc(deps) {
+    var f = (deps && deps.Formatters) || Formatters || null;
+    return (f && typeof f.escapeHtml === 'function') ? f.escapeHtml : fallbackEscapeHtml;
+  }
+
+  function normalizeSyncStatus(syncStatus, esc) {
+    var raw = typeof syncStatus === 'string' ? syncStatus.trim() : '';
+    var key = raw.toLowerCase();
+    if (!raw || key === 'idle') {
+      return {
+        label: 'Conectado',
+        badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotCls: 'bg-emerald-500'
+      };
+    }
+    if (key === 'synced') {
+      return {
+        label: 'Sincronizado',
+        badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotCls: 'bg-emerald-500'
+      };
+    }
+    if (key === 'syncing') {
+      return {
+        label: 'Sincronizando…',
+        badgeCls: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+        dotCls: 'bg-indigo-500'
+      };
+    }
+    if (key === 'offline') {
+      return {
+        label: 'Sin conexión (local)',
+        badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotCls: 'bg-amber-500'
+      };
+    }
+    if (key === 'error') {
+      return {
+        label: 'Error de sincronización',
+        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+        dotCls: 'bg-rose-500'
+      };
+    }
+    return {
+      label: esc(raw),
+      badgeCls: 'bg-slate-100 text-slate-700 border-slate-200',
+      dotCls: 'bg-slate-400',
+      alreadyEscaped: true
+    };
+  }
+
+  function renderCloseIcon() {
+    return (
+      '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' +
+        '<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />' +
+      '</svg>'
+    );
+  }
+
+  /**
+   * Renders the full-screen auth gate overlay when authState.blockingGate is truthy.
+   * Supports 3 views: login/signup (!session), pending (status === 'pending'), rejected (status === 'rejected').
+   */
+  function renderAuthGate(authState, deps) {
+    if (!authState || !authState.blockingGate) return '';
+    var esc = getEsc(deps);
+    var hasSession = Boolean(authState.session);
+    var profile = (authState.profile && typeof authState.profile === 'object') ? authState.profile : null;
+    var isBusy = Boolean(authState.loading || authState.submitting);
+    var errorMsg = typeof authState.error === 'string' ? authState.error : '';
+    var infoMsg = typeof authState.info === 'string' ? authState.info : '';
+
+    var errorHtml =
+      '<div data-testid="auth-error" role="alert" class="' + (errorMsg ? 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700 text-left' : 'hidden') + '">' +
+        esc(errorMsg) +
+      '</div>';
+
+    var infoHtml =
+      '<div data-testid="auth-info" role="status" class="' + (infoMsg ? 'p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-700 text-left' : 'hidden') + '">' +
+        esc(infoMsg) +
+      '</div>';
+
+    var brandHeaderHtml =
+      '<div class="text-center mb-5">' +
+        '<div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 mb-3">' +
+          '<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />' +
+          '</svg>' +
+        '</div>' +
+        '<h2 id="auth-gate-title" class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Plan de Comidas Semanal</h2>' +
+        '<p class="text-xs sm:text-sm text-slate-500 mt-1">Acceso privado con sincronización en la nube</p>' +
+      '</div>';
+
+    var bodyHtml = '';
+
+    if (hasSession) {
+      var status = (profile && typeof profile.status === 'string') ? profile.status.trim().toLowerCase() : 'pending';
+      var userEmail =
+        (profile && typeof profile.email === 'string' && profile.email) ||
+        (authState.session && authState.session.user && typeof authState.session.user.email === 'string' && authState.session.user.email) ||
+        (authState.session && typeof authState.session.email === 'string' && authState.session.email) ||
+        (typeof authState.email === 'string' ? authState.email : '');
+
+      if (status === 'rejected') {
+        bodyHtml =
+          '<div data-testid="auth-rejected-screen" class="space-y-4 text-center">' +
+            '<div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-rose-50 text-rose-600 border border-rose-200 mx-auto">' +
+              '<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' +
+                '<path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />' +
+              '</svg>' +
+            '</div>' +
+            '<div class="space-y-1.5">' +
+              '<h3 class="text-base sm:text-lg font-extrabold text-slate-900">Acceso no autorizado</h3>' +
+              '<p class="text-xs sm:text-sm text-slate-600 leading-relaxed">Tu solicitud de acceso no ha sido aprobada o la cuenta está desactivada.</p>' +
+              (userEmail ? '<p class="inline-block mt-1 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 break-all">' + esc(userEmail) + '</p>' : '') +
+            '</div>' +
+            errorHtml +
+            infoHtml +
+            '<div class="pt-2">' +
+              '<button type="button" data-testid="btn-auth-logout" data-action="auth-logout"' + (isBusy ? ' disabled' : '') + ' class="w-full px-4 py-2.5 text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 disabled:opacity-60 rounded-xl transition-colors">' +
+                'Cerrar sesión' +
+              '</button>' +
+            '</div>' +
+          '</div>';
+      } else {
+        bodyHtml =
+          '<div data-testid="auth-pending-screen" class="space-y-4 text-center">' +
+            '<div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-50 text-amber-600 border border-amber-200 mx-auto">' +
+              '<svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' +
+                '<path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />' +
+              '</svg>' +
+            '</div>' +
+            '<div class="space-y-1.5">' +
+              '<h3 class="text-base sm:text-lg font-extrabold text-slate-900">Cuenta pendiente de aprobación</h3>' +
+              '<p class="text-xs sm:text-sm text-slate-600 leading-relaxed">Tu solicitud de cuenta está pendiente de aprobación por el administrador.</p>' +
+              (userEmail ? '<p class="inline-block mt-1 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 break-all">' + esc(userEmail) + '</p>' : '') +
+            '</div>' +
+            errorHtml +
+            infoHtml +
+            '<div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-2">' +
+              '<button type="button" data-testid="btn-auth-recheck" data-action="auth-recheck-status"' + (isBusy ? ' disabled' : '') + ' class="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors">' +
+                (isBusy ? 'Comprobando…' : 'Comprobar estado') +
+              '</button>' +
+              '<button type="button" data-testid="btn-auth-logout" data-action="auth-logout"' + (isBusy ? ' disabled' : '') + ' class="flex-1 px-4 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-xl transition-colors">' +
+                'Cerrar sesión' +
+              '</button>' +
+            '</div>' +
+          '</div>';
+      }
+    } else {
+      var mode = authState.mode === 'signup' ? 'signup' : 'login';
+      var isSignup = mode === 'signup';
+      var nameVal = typeof authState.name === 'string'
+        ? authState.name
+        : (typeof authState.displayName === 'string' ? authState.displayName : '');
+      var emailVal = typeof authState.email === 'string' ? authState.email : '';
+      var passwordVal = typeof authState.password === 'string' ? authState.password : '';
+
+      var activeTabCls = 'bg-white text-indigo-700 shadow-xs border border-slate-200';
+      var inactiveTabCls = 'text-slate-600 hover:text-slate-900 border border-transparent';
+
+      var nameFieldHtml = isSignup
+        ? (
+          '<label for="auth-name-input" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Nombre</span>' +
+            '<input id="auth-name-input" type="text" autocomplete="name" data-testid="auth-name-input" data-action="auth-field-input" data-field="name" value="' + esc(nameVal) + '" placeholder="Tu nombre" class="w-full px-3 py-2.5 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>'
+        )
+        : '';
+
+      var signupNoticeHtml = isSignup
+        ? (
+          '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">' +
+            'El acceso está restringido. Tras solicitar tu cuenta, el administrador deberá aprobarla antes de poder entrar.' +
+          '</div>'
+        )
+        : '';
+
+      var submitLabel = isBusy
+        ? 'Procesando…'
+        : (isSignup ? 'Solicitar cuenta' : 'Iniciar sesión');
+
+      bodyHtml =
+        '<div class="space-y-4">' +
+          '<div role="tablist" aria-label="Modo de autenticación" class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">' +
+            '<button type="button" role="tab" aria-selected="' + (!isSignup ? 'true' : 'false') + '" data-testid="auth-tab-login" data-action="auth-set-mode" data-mode="login" class="px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all ' + (!isSignup ? activeTabCls : inactiveTabCls) + '">' +
+              'Iniciar sesión' +
+            '</button>' +
+            '<button type="button" role="tab" aria-selected="' + (isSignup ? 'true' : 'false') + '" data-testid="auth-tab-signup" data-action="auth-set-mode" data-mode="signup" class="px-3 py-2 text-xs sm:text-sm font-bold rounded-lg transition-all ' + (isSignup ? activeTabCls : inactiveTabCls) + '">' +
+              'Solicitar cuenta' +
+            '</button>' +
+          '</div>' +
+
+          '<div class="space-y-3">' +
+            nameFieldHtml +
+            '<label for="auth-email-input" class="block">' +
+              '<span class="block text-xs font-bold text-slate-700 mb-1">Correo electrónico</span>' +
+              '<input id="auth-email-input" type="email" autocomplete="email" data-testid="auth-email-input" data-action="auth-field-input" data-field="email" value="' + esc(emailVal) + '" placeholder="tu@email.com" class="w-full px-3 py-2.5 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '</label>' +
+            '<label for="auth-password-input" class="block">' +
+              '<span class="block text-xs font-bold text-slate-700 mb-1">Contraseña</span>' +
+              '<input id="auth-password-input" type="password" autocomplete="' + (isSignup ? 'new-password' : 'current-password') + '" data-testid="auth-password-input" data-action="auth-field-input" data-field="password" value="' + esc(passwordVal) + '" placeholder="••••••••" class="w-full px-3 py-2.5 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '</label>' +
+          '</div>' +
+
+          signupNoticeHtml +
+          errorHtml +
+          infoHtml +
+
+          '<button type="button" data-testid="btn-auth-submit" data-action="auth-submit"' + (isBusy ? ' disabled' : '') + ' class="w-full px-4 py-2.5 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors">' +
+            submitLabel +
+          '</button>' +
+
+          '<div class="pt-2 border-t border-slate-100 text-center">' +
+            '<button type="button" data-testid="btn-open-cloud-config" data-action="open-cloud-config" class="text-xs font-semibold text-slate-500 hover:text-indigo-600 underline underline-offset-2 transition-colors">' +
+              'Configurar conexión nube' +
+            '</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    return (
+      '<div data-testid="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">' +
+        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl max-w-md w-full p-5 sm:p-7 my-auto animate-fade-in">' +
+          brandHeaderHtml +
+          bodyHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  /**
+   * Renders the Account & Cloud Settings modal.
+   */
+  function renderAccountModal(modalState, deps) {
+    if (!modalState || !modalState.open) return '';
+    var esc = getEsc(deps);
+
+    var cloudConfig = (modalState.cloudConfig && typeof modalState.cloudConfig === 'object') ? modalState.cloudConfig : {};
+    var cloudConfigured = Boolean(
+      modalState.cloudConfigured ||
+      modalState.isConfigured ||
+      (cloudConfig.url && cloudConfig.anonKey)
+    );
+    var hasSession = Boolean(modalState.session || modalState.profile || modalState.user);
+    var configSource = typeof modalState.configSource === 'string'
+      ? modalState.configSource
+      : (typeof cloudConfig.source === 'string' ? cloudConfig.source : '');
+    var isLocalStorageConfig = Boolean(
+      modalState.configFromLocalStorage ||
+      modalState.isLocalConfig ||
+      configSource === 'localStorage' ||
+      configSource === 'local'
+    );
+    var showConfigForm = !cloudConfigured || !hasSession || Boolean(modalState.editingCloudConfig);
+
+    var isBusy = Boolean(modalState.loading || modalState.syncing);
+    var errorMsg = typeof modalState.error === 'string' ? modalState.error : '';
+    var infoMsg = typeof modalState.info === 'string' ? modalState.info : '';
+
+    var cloudSectionHtml = '';
+
+    if (showConfigForm) {
+      var urlVal = modalState.cloudUrl !== undefined
+        ? modalState.cloudUrl
+        : (typeof cloudConfig.url === 'string' ? cloudConfig.url : '');
+      var keyVal = modalState.cloudAnonKey !== undefined
+        ? modalState.cloudAnonKey
+        : (modalState.cloudKey !== undefined
+          ? modalState.cloudKey
+          : (typeof cloudConfig.anonKey === 'string' ? cloudConfig.anonKey : ''));
+
+      cloudSectionHtml =
+        '<section class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<h4 class="text-sm font-extrabold text-slate-900">Conexión nube (Supabase)</h4>' +
+            '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ' + (cloudConfigured ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-200/70 text-slate-600 border-slate-300') + '">' +
+              (cloudConfigured ? 'Configurado' : 'Modo local') +
+            '</span>' +
+          '</div>' +
+          '<p class="text-xs text-slate-600 leading-relaxed">' +
+            'Pega la URL de tu proyecto y la clave pública (<code class="px-1 py-0.5 rounded bg-white border border-slate-200 text-[11px]">anon key</code>) desde Supabase para activar cuentas y sincronización. Consulta <strong class="font-semibold text-slate-800">SUPABASE_SETUP.md</strong> para la guía paso a paso.' +
+          '</p>' +
+          '<div class="space-y-2.5">' +
+            '<label for="cloud-url-input" class="block">' +
+              '<span class="block text-xs font-bold text-slate-700 mb-1">Supabase URL</span>' +
+              '<input id="cloud-url-input" type="url" data-testid="cloud-url-input" data-action="cloud-config-input" data-field="url" value="' + esc(urlVal) + '" placeholder="https://tu-proyecto.supabase.co" class="w-full px-3 py-2 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '</label>' +
+            '<label for="cloud-key-input" class="block">' +
+              '<span class="block text-xs font-bold text-slate-700 mb-1">Supabase anon key</span>' +
+              '<input id="cloud-key-input" type="text" data-testid="cloud-key-input" data-action="cloud-config-input" data-field="anonKey" value="' + esc(keyVal) + '" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." class="w-full px-3 py-2 text-sm font-mono text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '</label>' +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-2 pt-1">' +
+            '<button type="button" data-testid="btn-save-cloud-config" data-action="cloud-save-config"' + (isBusy ? ' disabled' : '') + ' class="px-4 py-2 text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors">' +
+              'Guardar conexión nube' +
+            '</button>' +
+            (cloudConfigured && isLocalStorageConfig
+              ? '<button type="button" data-testid="btn-clear-cloud-config" data-action="cloud-clear-config" class="px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors">Desconectar servidor nube</button>'
+              : '') +
+          '</div>' +
+        '</section>';
+    } else {
+      var profile = (modalState.profile && typeof modalState.profile === 'object')
+        ? modalState.profile
+        : ((modalState.user && typeof modalState.user === 'object') ? modalState.user : {});
+      var displayName =
+        (typeof profile.display_name === 'string' && profile.display_name.trim()) ||
+        (typeof profile.displayName === 'string' && profile.displayName.trim()) ||
+        (typeof profile.name === 'string' && profile.name.trim()) ||
+        'Usuario';
+      var email =
+        (typeof profile.email === 'string' && profile.email.trim()) ||
+        (modalState.session && modalState.session.user && typeof modalState.session.user.email === 'string' && modalState.session.user.email.trim()) ||
+        (modalState.session && typeof modalState.session.email === 'string' && modalState.session.email.trim()) ||
+        '';
+      var role = (typeof profile.role === 'string' ? profile.role.trim().toLowerCase() : 'user');
+      var isAdmin = role === 'admin';
+      var roleLabel = isAdmin ? 'Administrador' : 'Usuario';
+      var syncInfo = normalizeSyncStatus(modalState.syncStatus, esc);
+      var syncLabelHtml = syncInfo.alreadyEscaped ? syncInfo.label : esc(syncInfo.label);
+      var lastSyncAt = typeof modalState.lastSyncAt === 'string'
+        ? modalState.lastSyncAt
+        : (typeof modalState.lastSyncedAt === 'string' ? modalState.lastSyncedAt : '');
+
+      var adminButtonHtml = isAdmin
+        ? (
+          '<button type="button" data-testid="btn-open-admin-panel" data-action="open-admin-panel" class="w-full sm:w-auto px-3.5 py-2 text-xs sm:text-sm font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors">' +
+            'Gestionar cuentas (Admin)' +
+          '</button>'
+        )
+        : '';
+
+      var disconnectBtnHtml = isLocalStorageConfig
+        ? (
+          '<div class="pt-2 border-t border-slate-200/80">' +
+            '<button type="button" data-testid="btn-clear-cloud-config" data-action="cloud-clear-config" class="text-xs font-semibold text-rose-600 hover:text-rose-700 underline underline-offset-2 transition-colors">' +
+              'Desconectar servidor nube' +
+            '</button>' +
+          '</div>'
+        )
+        : '';
+
+      cloudSectionHtml =
+        '<section class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3.5">' +
+          '<div class="flex flex-wrap items-start justify-between gap-2">' +
+            '<div class="min-w-0">' +
+              '<div class="flex flex-wrap items-center gap-2">' +
+                '<h4 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">' + esc(displayName) + '</h4>' +
+                '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ' + (isAdmin ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-200/70 text-slate-700 border-slate-300') + '">' +
+                  roleLabel +
+                '</span>' +
+              '</div>' +
+              (email ? '<p class="text-xs text-slate-600 mt-0.5 break-all">' + esc(email) + '</p>' : '') +
+            '</div>' +
+            '<span data-testid="account-sync-status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 ' + syncInfo.badgeCls + '">' +
+              '<span class="w-1.5 h-1.5 rounded-full ' + syncInfo.dotCls + '" aria-hidden="true"></span>' +
+              syncLabelHtml +
+            '</span>' +
+          '</div>' +
+
+          (lastSyncAt ? '<p class="text-[11px] text-slate-500">Última sincronización: ' + esc(lastSyncAt) + '</p>' : '') +
+
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<button type="button" data-testid="btn-cloud-sync-now" data-action="cloud-sync-now"' + (isBusy ? ' disabled' : '') + ' class="w-full sm:w-auto px-3.5 py-2 text-xs sm:text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors">' +
+              (isBusy ? 'Sincronizando…' : 'Sincronizar ahora') +
+            '</button>' +
+            adminButtonHtml +
+            '<button type="button" data-testid="btn-account-logout" data-action="auth-logout" class="w-full sm:w-auto px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl transition-colors">' +
+              'Cerrar sesión' +
+            '</button>' +
+          '</div>' +
+
+          disconnectBtnHtml +
+        '</section>';
+    }
+
+    var localBackupHtml =
+      '<section class="p-4 rounded-xl bg-white border border-slate-200 space-y-3">' +
+        '<div>' +
+          '<h4 class="text-sm font-extrabold text-slate-900">Copia de seguridad local</h4>' +
+          '<p class="text-xs text-slate-500 mt-0.5">Exporta o importa tus datos en JSON para respaldar o migrar entre cuentas y dispositivos.</p>' +
+        '</div>' +
+        '<div class="flex flex-wrap items-center gap-2.5">' +
+          '<button type="button" data-testid="btn-export-account-json" data-action="export-account-json" class="px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl transition-colors">' +
+            'Exportar JSON' +
+          '</button>' +
+          '<label class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl cursor-pointer transition-colors">' +
+            '<span>Importar JSON</span>' +
+            '<input type="file" accept="application/json" data-testid="input-import-account-json" data-action="import-account-json" class="sr-only" />' +
+          '</label>' +
+        '</div>' +
+      '</section>';
+
+    var errorHtml =
+      '<div data-testid="account-modal-error" role="alert" class="' + (errorMsg ? 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700' : 'hidden') + '">' +
+        esc(errorMsg) +
+      '</div>';
+
+    var infoHtml =
+      '<div data-testid="account-modal-info" role="status" class="' + (infoMsg ? 'p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-700' : 'hidden') + '">' +
+        esc(infoMsg) +
+      '</div>';
+
+    return (
+      '<div data-testid="account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title" data-modal-backdrop="account" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs overflow-y-auto">' +
+        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl max-w-lg w-full p-5 sm:p-6 my-auto animate-fade-in max-h-[90vh] overflow-y-auto">' +
+          '<div class="flex items-start justify-between gap-3 mb-4">' +
+            '<div>' +
+              '<h3 id="account-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">Cuenta y sincronización</h3>' +
+              '<p class="text-xs text-slate-500 mt-0.5">Gestiona tu sesión, la conexión nube y tus copias locales.</p>' +
+            '</div>' +
+            '<button type="button" data-testid="btn-close-account-modal" data-action="close-account-modal" aria-label="Cerrar" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">' +
+              renderCloseIcon() +
+            '</button>' +
+          '</div>' +
+
+          '<div class="space-y-4">' +
+            errorHtml +
+            infoHtml +
+            cloudSectionHtml +
+            localBackupHtml +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  /**
+   * Renders the Admin Users management modal.
+   */
+  function renderAdminUsersModal(adminState, deps) {
+    if (!adminState || !adminState.open) return '';
+    var esc = getEsc(deps);
+    var d = (deps && typeof deps === 'object') ? deps : {};
+
+    var users = Array.isArray(adminState.users)
+      ? adminState.users
+      : (Array.isArray(adminState.profiles) ? adminState.profiles : []);
+
+    var currentUserId =
+      (typeof adminState.currentUserId === 'string' && adminState.currentUserId) ||
+      (adminState.currentUser && typeof adminState.currentUser.id === 'string' && adminState.currentUser.id) ||
+      (typeof d.currentUserId === 'string' ? d.currentUserId : '');
+
+    var approvedCount = 0;
+    var pendingCount = 0;
+    for (var i = 0; i < users.length; i++) {
+      var u0 = users[i];
+      if (!u0 || typeof u0 !== 'object') continue;
+      var st0 = typeof u0.status === 'string' ? u0.status.trim().toLowerCase() : '';
+      if (st0 === 'approved') approvedCount++;
+      else if (st0 === 'pending') pendingCount++;
+    }
+
+    var isLoading = Boolean(adminState.loading);
+    var busyUserId = typeof adminState.busyUserId === 'string' ? adminState.busyUserId : '';
+    var errorMsg = typeof adminState.error === 'string' ? adminState.error : '';
+
+    var rowsHtml = '';
+    if (isLoading && users.length === 0) {
+      rowsHtml =
+        '<div class="p-6 text-center rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-500">' +
+          'Cargando cuentas…' +
+        '</div>';
+    } else if (users.length === 0) {
+      rowsHtml =
+        '<div class="p-6 text-center rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-500">' +
+          'No hay cuentas registradas todavía.' +
+        '</div>';
+    } else {
+      rowsHtml =
+        '<div class="space-y-2.5">' +
+          users.map(function (u) {
+            if (!u || typeof u !== 'object') return '';
+            var uid = u.id !== undefined && u.id !== null ? String(u.id) : '';
+            var displayName =
+              (typeof u.display_name === 'string' && u.display_name.trim()) ||
+              (typeof u.displayName === 'string' && u.displayName.trim()) ||
+              (typeof u.name === 'string' && u.name.trim()) ||
+              'Sin nombre';
+            var email = typeof u.email === 'string' ? u.email.trim() : '';
+            var role = typeof u.role === 'string' ? u.role.trim().toLowerCase() : 'user';
+            var isAdminRole = role === 'admin';
+            var roleLabel = isAdminRole ? 'Administrador' : 'Usuario';
+            var status = typeof u.status === 'string' ? u.status.trim().toLowerCase() : 'pending';
+            var isSelf = Boolean(currentUserId && uid && uid === currentUserId);
+            var isRowBusy = Boolean(busyUserId && uid && busyUserId === uid);
+
+            var statusLabel = 'Pendiente';
+            var statusCls = 'bg-amber-50 text-amber-800 border-amber-200';
+            if (status === 'approved') {
+              statusLabel = 'Aprobada';
+              statusCls = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+            } else if (status === 'rejected') {
+              statusLabel = 'Rechazada';
+              statusCls = 'bg-rose-50 text-rose-700 border-rose-200';
+            }
+
+            var actionsHtml = '';
+            if (isSelf) {
+              actionsHtml =
+                '<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">Tu cuenta</span>';
+            } else {
+              var btns = [];
+              if (status === 'pending' || status === 'rejected') {
+                btns.push(
+                  '<button type="button" data-testid="btn-admin-approve" data-action="admin-set-status" data-user-id="' + esc(uid) + '" data-status="approved"' + (isRowBusy ? ' disabled' : '') + ' class="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors">' +
+                    'Aprobar' +
+                  '</button>'
+                );
+              }
+              if (status === 'pending') {
+                btns.push(
+                  '<button type="button" data-testid="btn-admin-reject" data-action="admin-set-status" data-user-id="' + esc(uid) + '" data-status="rejected"' + (isRowBusy ? ' disabled' : '') + ' class="px-3 py-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-60 rounded-lg transition-colors">' +
+                    'Rechazar' +
+                  '</button>'
+                );
+              }
+              if (status === 'approved' && !isAdminRole) {
+                btns.push(
+                  '<button type="button" data-testid="btn-admin-revoke" data-action="admin-set-status" data-user-id="' + esc(uid) + '" data-status="rejected"' + (isRowBusy ? ' disabled' : '') + ' class="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-60 rounded-lg transition-colors">' +
+                    'Revocar acceso' +
+                  '</button>'
+                );
+              }
+              if (btns.length === 0 && isAdminRole) {
+                actionsHtml =
+                  '<span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Protegida</span>';
+              } else {
+                actionsHtml = '<div class="flex flex-wrap items-center gap-1.5 shrink-0">' + btns.join('') + '</div>';
+              }
+            }
+
+            return (
+              '<div data-testid="admin-user-row" data-user-id="' + esc(uid) + '" class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">' +
+                '<div class="min-w-0 space-y-1">' +
+                  '<div class="flex flex-wrap items-center gap-1.5">' +
+                    '<span class="text-sm font-bold text-slate-900 truncate">' + esc(displayName) + '</span>' +
+                    '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ' + (isAdminRole ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-slate-600 border-slate-200') + '">' +
+                      roleLabel +
+                    '</span>' +
+                    '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ' + statusCls + '">' +
+                      statusLabel +
+                    '</span>' +
+                  '</div>' +
+                  (email ? '<p class="text-xs text-slate-600 break-all">' + esc(email) + '</p>' : '') +
+                '</div>' +
+                actionsHtml +
+              '</div>'
+            );
+          }).join('') +
+        '</div>';
+    }
+
+    var errorHtml =
+      '<div data-testid="admin-users-error" role="alert" class="' + (errorMsg ? 'mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700' : 'hidden') + '">' +
+        esc(errorMsg) +
+      '</div>';
+
+    return (
+      '<div data-testid="admin-users-modal" role="dialog" aria-modal="true" aria-labelledby="admin-users-modal-title" data-modal-backdrop="admin-users" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs overflow-y-auto">' +
+        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl max-w-2xl w-full p-5 sm:p-6 my-auto animate-fade-in max-h-[90vh] overflow-y-auto">' +
+          '<div class="flex items-start justify-between gap-3 mb-4">' +
+            '<div class="min-w-0">' +
+              '<h3 id="admin-users-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">Gestión de cuentas (Admin)</h3>' +
+              '<p data-testid="admin-users-summary" class="text-xs text-slate-500 mt-0.5">' +
+                approvedCount + ' aprobadas · ' + pendingCount + ' pendientes' +
+              '</p>' +
+            '</div>' +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<button type="button" data-testid="btn-admin-refresh" data-action="admin-refresh-users"' + (isLoading ? ' disabled' : '') + ' class="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 border border-slate-200 rounded-xl transition-colors">' +
+                (isLoading ? 'Actualizando…' : 'Actualizar') +
+              '</button>' +
+              '<button type="button" data-testid="btn-close-admin-modal" data-action="close-admin-modal" aria-label="Cerrar" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">' +
+                renderCloseIcon() +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+
+          errorHtml +
+          rowsHtml +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  return {
+    renderAuthGate: renderAuthGate,
+    renderAccountModal: renderAccountModal,
+    renderAdminUsersModal: renderAdminUsersModal
+  };
+});
+
+</script>
+  <script>
 /* src/ui/app.js */
 (function (root, factory) {
   'use strict';
@@ -17111,6 +19555,8 @@
       State: ns.State || {},
       ShoppingList: ns.ShoppingList || {},
       Progress: ns.Progress || {},
+      CloudAuth: ns.CloudAuth || {},
+      MediaProcessor: ns.MediaProcessor || {},
       Formatters: ns.Formatters || {},
       RenderSemanal: ns.RenderSemanal || {},
       RenderMacros: ns.RenderMacros || {},
@@ -17118,7 +19564,8 @@
       RenderReglas: ns.RenderReglas || {},
       RenderProgreso: ns.RenderProgreso || {},
       RenderCatalogo: ns.RenderCatalogo || {},
-      Modals: ns.Modals || {}
+      Modals: ns.Modals || {},
+      AuthModals: ns.AuthModals || {}
     };
   }
 
@@ -17234,6 +19681,8 @@
     var State = mods.State;
     var ShoppingList = mods.ShoppingList;
     var Progress = mods.Progress;
+    var CloudAuth = mods.CloudAuth;
+    var MediaProcessor = mods.MediaProcessor;
     var Formatters = mods.Formatters;
     var RenderSemanal = mods.RenderSemanal;
     var RenderMacros = mods.RenderMacros;
@@ -17242,12 +19691,36 @@
     var RenderProgreso = mods.RenderProgreso;
     var RenderCatalogo = mods.RenderCatalogo;
     var Modals = mods.Modals;
+    var AuthModals = mods.AuthModals;
 
     var plan = Array.isArray(Data.PLAN_SEMANAL) ? Data.PLAN_SEMANAL : [];
     var shopItems = Array.isArray(Data.MERCADONA_ITEMS) ? Data.MERCADONA_ITEMS : [];
     var shopSections = Array.isArray(Data.MERCADONA_SECCIONES) ? Data.MERCADONA_SECCIONES : [];
 
-    var state = typeof State.loadState === 'function'
+    var cloudInitiallyConfigured = Boolean(CloudAuth && typeof CloudAuth.isConfigured === 'function' && CloudAuth.isConfigured());
+    var authGeneration = 0;
+    var cloudPushTimer = null;
+
+    var auth = {
+      configured: cloudInitiallyConfigured,
+      client: null,
+      session: null,
+      profile: null,
+      activeAccountId: null,
+      blockingGate: cloudInitiallyConfigured,
+      view: 'login',
+      mode: 'login',
+      loading: false,
+      error: '',
+      info: '',
+      syncStatus: cloudInitiallyConfigured ? 'idle' : 'local',
+      lastSyncAt: '',
+      email: '',
+      name: '',
+      password: ''
+    };
+
+    var state = (!cloudInitiallyConfigured && typeof State.loadState === 'function')
       ? State.loadState()
       : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
     // Transient UI filters reset on fresh load (matching original.html behavior)
@@ -17274,6 +19747,22 @@
         balanced: false,
         clearCompleted: false,
         pool: 'all'
+      },
+      accountModal: {
+        open: false,
+        editingCloudConfig: false,
+        urlInput: '',
+        keyInput: '',
+        syncing: false,
+        error: '',
+        info: ''
+      },
+      adminModal: {
+        open: false,
+        loading: false,
+        profiles: [],
+        busyUserId: '',
+        error: ''
       },
       mealEditor: {
         open: false,
@@ -17336,6 +19825,7 @@
         notas: '',
         photos: [],
         removedPhotoIds: [],
+        processingPhotos: false,
         error: ''
       },
       photoLightbox: {
@@ -17347,9 +19837,124 @@
       }
     };
 
-    function persist() {
+    function formatSyncTime() {
+      var now = new Date();
+      var hh = String(now.getHours()).padStart(2, '0');
+      var mm = String(now.getMinutes()).padStart(2, '0');
+      var ss = String(now.getSeconds()).padStart(2, '0');
+      return hh + ':' + mm + ':' + ss;
+    }
+
+    function isLocalStorageCloudConfig() {
+      try {
+        if (typeof window !== 'undefined' && window.EIPCS_SUPABASE_CONFIG && window.EIPCS_SUPABASE_CONFIG.url && window.EIPCS_SUPABASE_CONFIG.anonKey) {
+          return false;
+        }
+        if (typeof localStorage !== 'undefined' && CloudAuth && CloudAuth.CONFIG_KEY) {
+          return Boolean(localStorage.getItem(CloudAuth.CONFIG_KEY));
+        }
+      } catch (_eCfg) {}
+      return false;
+    }
+
+    function isApprovedCloudUser() {
+      return Boolean(
+        auth.configured &&
+        auth.client &&
+        auth.session &&
+        auth.profile &&
+        typeof auth.profile.status === 'string' &&
+        auth.profile.status.trim().toLowerCase() === 'approved' &&
+        auth.activeAccountId
+      );
+    }
+
+    function getPhotoStoreKey(photoId) {
+      var pid = String(photoId || '').trim();
+      if (!pid) return '';
+      return auth.activeAccountId ? (auth.activeAccountId + '::' + pid) : pid;
+    }
+
+    function cancelPendingCloudPush() {
+      if (cloudPushTimer) {
+        clearTimeout(cloudPushTimer);
+        cloudPushTimer = null;
+      }
+    }
+
+    function updateAccountSyncBadgeInPlace() {
+      if (!ui.accountModal.open) return;
+      var modalRootEl = document.getElementById('modal-root');
+      if (!modalRootEl) return;
+      var badge = modalRootEl.querySelector('[data-testid="account-sync-status"]');
+      if (!badge) return;
+      var statusKey = String(auth.syncStatus || 'idle').toLowerCase();
+      var label = 'Conectado';
+      var cls = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 ';
+      var dotCls = 'w-1.5 h-1.5 rounded-full ';
+      if (statusKey === 'synced') {
+        label = 'Sincronizado';
+        cls += 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        dotCls += 'bg-emerald-500';
+      } else if (statusKey === 'syncing') {
+        label = 'Sincronizando…';
+        cls += 'bg-indigo-50 text-indigo-700 border-indigo-200';
+        dotCls += 'bg-indigo-500';
+      } else if (statusKey === 'offline') {
+        label = 'Sin conexión (local)';
+        cls += 'bg-amber-50 text-amber-800 border-amber-200';
+        dotCls += 'bg-amber-500';
+      } else if (statusKey === 'error') {
+        label = 'Error de sincronización';
+        cls += 'bg-rose-50 text-rose-700 border-rose-200';
+        dotCls += 'bg-rose-500';
+      } else {
+        cls += 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        dotCls += 'bg-emerald-500';
+      }
+      badge.className = cls;
+      badge.innerHTML = '<span class="' + dotCls + '" aria-hidden="true"></span>' + label;
+    }
+
+    function scheduleCloudPush() {
+      if (!isApprovedCloudUser() || typeof auth.client.pushState !== 'function') return;
+      cancelPendingCloudPush();
+      var snapshotAccountId = auth.activeAccountId;
+      var snapshotGen = authGeneration;
+      auth.syncStatus = 'syncing';
+      updateAccountSyncBadgeInPlace();
+
+      cloudPushTimer = setTimeout(function () {
+        cloudPushTimer = null;
+        if (snapshotGen !== authGeneration || !isApprovedCloudUser() || auth.activeAccountId !== snapshotAccountId) {
+          return;
+        }
+        var payload = typeof State.migrateState === 'function' ? State.migrateState(state) : state;
+        var ts = state.updatedAt || new Date().toISOString();
+        auth.client.pushState(payload, ts).then(function (res) {
+          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+          if (res && res.ok) {
+            auth.syncStatus = 'synced';
+            auth.lastSyncAt = formatSyncTime();
+          } else {
+            auth.syncStatus = 'error';
+          }
+          updateAccountSyncBadgeInPlace();
+        }).catch(function () {
+          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+          auth.syncStatus = 'error';
+          updateAccountSyncBadgeInPlace();
+        });
+      }, 450);
+    }
+
+    function persist(skipCloudPush) {
+      state.updatedAt = new Date().toISOString();
       if (typeof State.saveState === 'function') {
-        State.saveState(state);
+        State.saveState(state, undefined, auth.activeAccountId || undefined);
+      }
+      if (!skipCloudPush && isApprovedCloudUser()) {
+        scheduleCloudPush();
       }
     }
 
@@ -17398,42 +20003,104 @@
     function hydratePhotosFromStore() {
       var reviews = Array.isArray(state.progressReviews) ? state.progressReviews : [];
       var missingIds = [];
+      var seenMissing = {};
+      var cloudCandidateIds = [];
       for (var r = 0; r < reviews.length; r++) {
         var rev = reviews[r];
         var phList = (rev && Array.isArray(rev.photos)) ? rev.photos : [];
         for (var p = 0; p < phList.length; p++) {
           var ph = phList[p];
           if (!ph || !ph.id) continue;
-          if (typeof ph.dataUrl === 'string' && ph.dataUrl && !photoUrls[ph.id]) {
-            photoUrls[ph.id] = ph.dataUrl;
+          var pid = String(ph.id);
+          if (typeof ph.dataUrl === 'string' && ph.dataUrl && !photoUrls[pid]) {
+            photoUrls[pid] = ph.dataUrl;
           }
-          if (!photoUrls[ph.id]) {
-            missingIds.push(ph.id);
+          if (!photoUrls[pid] && !seenMissing[pid]) {
+            seenMissing[pid] = true;
+            missingIds.push(pid);
           }
         }
       }
-      if (!photoStore || typeof photoStore.getPhotos !== 'function' || missingIds.length === 0) {
+      if (missingIds.length === 0) {
         return;
       }
-      photoStore.getPhotos(missingIds).then(function (loadedMap) {
-        if (!loadedMap || typeof loadedMap !== 'object') return;
-        var keys = Object.keys(loadedMap);
+
+      var snapshotGen = authGeneration;
+      var snapshotAccountId = auth.activeAccountId;
+
+      function hydrateMissingFromCloud(stillMissingIds) {
+        if (!isApprovedCloudUser() || typeof auth.client.getSignedPhotoUrl !== 'function' || stillMissingIds.length === 0) {
+          return;
+        }
+        Promise.all(stillMissingIds.map(function (pid) {
+          return auth.client.getSignedPhotoUrl(pid).then(function (res) {
+            return { pid: pid, signedUrl: (res && res.ok && res.signedUrl) ? res.signedUrl : null };
+          }).catch(function () {
+            return { pid: pid, signedUrl: null };
+          });
+        })).then(function (entries) {
+          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+          var addedCloud = false;
+          for (var c = 0; c < entries.length; c++) {
+            if (entries[c] && entries[c].signedUrl && !photoUrls[entries[c].pid]) {
+              photoUrls[entries[c].pid] = entries[c].signedUrl;
+              addedCloud = true;
+            }
+          }
+          if (addedCloud) {
+            if (state.activeTab === 'progreso' && !auth.blockingGate) {
+              render();
+            }
+            if (ui.photoLightbox.open) {
+              renderModals();
+            }
+          }
+        });
+      }
+
+      if (!photoStore || typeof photoStore.getPhotos !== 'function') {
+        hydrateMissingFromCloud(missingIds);
+        return;
+      }
+
+      var storeKeys = [];
+      var keyToPid = {};
+      for (var m = 0; m < missingIds.length; m++) {
+        var sk = getPhotoStoreKey(missingIds[m]);
+        if (sk) {
+          storeKeys.push(sk);
+          keyToPid[sk] = missingIds[m];
+        }
+      }
+
+      photoStore.getPhotos(storeKeys).then(function (loadedMap) {
+        if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
         var addedAny = false;
-        for (var i = 0; i < keys.length; i++) {
-          var k = keys[i];
-          if (typeof loadedMap[k] === 'string' && loadedMap[k]) {
-            photoUrls[k] = loadedMap[k];
-            addedAny = true;
+        if (loadedMap && typeof loadedMap === 'object') {
+          var keys = Object.keys(loadedMap);
+          for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var origPid = keyToPid[k] || k;
+            if (typeof loadedMap[k] === 'string' && loadedMap[k]) {
+              photoUrls[origPid] = loadedMap[k];
+              addedAny = true;
+            }
           }
         }
         if (addedAny) {
-          if (state.activeTab === 'progreso') {
+          if (state.activeTab === 'progreso' && !auth.blockingGate) {
             render();
           }
           if (ui.photoLightbox.open) {
             renderModals();
           }
         }
+        for (var j = 0; j < missingIds.length; j++) {
+          if (!photoUrls[missingIds[j]]) {
+            cloudCandidateIds.push(missingIds[j]);
+          }
+        }
+        hydrateMissingFromCloud(cloudCandidateIds);
       });
     }
 
@@ -17669,6 +20336,56 @@
       }
     }
 
+    function updateAccountMenuButton() {
+      var btn = document.querySelector('[data-testid="btn-account-menu"]') || document.getElementById('btn-account-menu');
+      var labelEl = document.getElementById('account-menu-label');
+      if (!btn) return;
+      if (isApprovedCloudUser()) {
+        var displayName =
+          (auth.profile && typeof auth.profile.display_name === 'string' && auth.profile.display_name.trim()) ||
+          (auth.profile && typeof auth.profile.email === 'string' && auth.profile.email.trim()) ||
+          (auth.session && auth.session.user && typeof auth.session.user.email === 'string' && auth.session.user.email.trim()) ||
+          'Cuenta';
+        if (labelEl) {
+          labelEl.textContent = displayName;
+        } else {
+          btn.textContent = displayName;
+        }
+        btn.title = 'Cuenta conectada: ' + displayName;
+        btn.classList.remove('text-slate-700', 'bg-slate-100', 'hover:bg-slate-200', 'border-slate-200');
+        btn.classList.add('text-emerald-800', 'bg-emerald-50', 'hover:bg-emerald-100', 'border-emerald-200');
+      } else {
+        if (labelEl) {
+          labelEl.textContent = 'Cuenta';
+        } else {
+          btn.textContent = 'Cuenta';
+        }
+        btn.title = 'Cuenta y sincronización nube';
+        btn.classList.remove('text-emerald-800', 'bg-emerald-50', 'hover:bg-emerald-100', 'border-emerald-200');
+        btn.classList.add('text-slate-700', 'bg-slate-100', 'hover:bg-slate-200', 'border-slate-200');
+      }
+    }
+
+    function setMainChromeBlocked(blocked) {
+      var els = [
+        document.querySelector('header'),
+        document.querySelector('body > section'),
+        document.getElementById('app-content'),
+        document.querySelector('footer')
+      ];
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!el) continue;
+        if (blocked) {
+          el.classList.add('hidden');
+          el.setAttribute('aria-hidden', 'true');
+        } else {
+          el.classList.remove('hidden');
+          el.removeAttribute('aria-hidden');
+        }
+      }
+    }
+
     function renderModals() {
       var modalRoot = document.getElementById('modal-root');
       if (!modalRoot) return;
@@ -17681,7 +20398,35 @@
       var selEnd = preserveCatalogSearch ? activeEl.selectionEnd : null;
 
       var html = '';
-      if (ui.photoLightbox.open && typeof Modals.renderPhotoLightboxModal === 'function') {
+      if (ui.adminModal.open && typeof AuthModals.renderAdminUsersModal === 'function') {
+        html = AuthModals.renderAdminUsersModal({
+          open: true,
+          loading: Boolean(ui.adminModal.loading),
+          profiles: Array.isArray(ui.adminModal.profiles) ? ui.adminModal.profiles : [],
+          busyUserId: ui.adminModal.busyUserId || '',
+          error: ui.adminModal.error || '',
+          currentUserId: (auth.profile && auth.profile.id) ? String(auth.profile.id) : ''
+        }, deps);
+      } else if (ui.accountModal.open && typeof AuthModals.renderAccountModal === 'function') {
+        var currentCfg = (CloudAuth && typeof CloudAuth.getConfig === 'function') ? CloudAuth.getConfig() : null;
+        html = AuthModals.renderAccountModal({
+          open: true,
+          cloudConfigured: Boolean(auth.configured),
+          cloudConfig: currentCfg || {},
+          configFromLocalStorage: isLocalStorageCloudConfig(),
+          editingCloudConfig: Boolean(ui.accountModal.editingCloudConfig),
+          cloudUrl: ui.accountModal.urlInput,
+          cloudAnonKey: ui.accountModal.keyInput,
+          session: auth.session,
+          profile: auth.profile,
+          syncStatus: auth.syncStatus,
+          lastSyncAt: auth.lastSyncAt,
+          loading: Boolean(auth.loading),
+          syncing: Boolean(ui.accountModal.syncing),
+          error: ui.accountModal.error || '',
+          info: ui.accountModal.info || ''
+        }, deps);
+      } else if (ui.photoLightbox.open && typeof Modals.renderPhotoLightboxModal === 'function') {
         html = Modals.renderPhotoLightboxModal(ui.photoLightbox, deps);
       } else if (ui.goalsModal.open && typeof Modals.renderGoalsModal === 'function') {
         html = Modals.renderGoalsModal(ui.goalsModal, deps);
@@ -17703,6 +20448,70 @@
           if (selStart !== null && typeof searchInput.setSelectionRange === 'function') {
             searchInput.setSelectionRange(selStart, selEnd !== null ? selEnd : selStart);
           }
+        }
+      }
+    }
+
+    function renderAuthAndAccountOverlays() {
+      var gateRoot = document.getElementById('auth-gate-root');
+      if (gateRoot) {
+        if (auth.blockingGate && typeof AuthModals.renderAuthGate === 'function') {
+          gateRoot.innerHTML = AuthModals.renderAuthGate(auth, getDeps());
+        } else {
+          gateRoot.innerHTML = '';
+        }
+      }
+      setMainChromeBlocked(Boolean(auth.blockingGate));
+      renderModals();
+      updateAccountMenuButton();
+    }
+
+    function updateAuthGateStatusInPlace() {
+      var gateRoot = document.getElementById('auth-gate-root');
+      if (!gateRoot) return;
+      var errEl = gateRoot.querySelector('[data-testid="auth-error"]');
+      if (errEl) {
+        if (auth.error) {
+          errEl.textContent = auth.error;
+          errEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700 text-left';
+        } else {
+          errEl.textContent = '';
+          errEl.className = 'hidden';
+        }
+      }
+      var infoEl = gateRoot.querySelector('[data-testid="auth-info"]');
+      if (infoEl) {
+        if (auth.info) {
+          infoEl.textContent = auth.info;
+          infoEl.className = 'p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-700 text-left';
+        } else {
+          infoEl.textContent = '';
+          infoEl.className = 'hidden';
+        }
+      }
+    }
+
+    function updateAccountModalStatusInPlace() {
+      var modalRoot = document.getElementById('modal-root');
+      if (!modalRoot) return;
+      var errEl = modalRoot.querySelector('[data-testid="account-modal-error"]');
+      if (errEl) {
+        if (ui.accountModal.error) {
+          errEl.textContent = ui.accountModal.error;
+          errEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700';
+        } else {
+          errEl.textContent = '';
+          errEl.className = 'hidden';
+        }
+      }
+      var infoEl = modalRoot.querySelector('[data-testid="account-modal-info"]');
+      if (infoEl) {
+        if (ui.accountModal.info) {
+          infoEl.textContent = ui.accountModal.info;
+          infoEl.className = 'p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-semibold text-emerald-700';
+        } else {
+          infoEl.textContent = '';
+          infoEl.className = 'hidden';
         }
       }
     }
@@ -17795,7 +20604,10 @@
       if (!modalRoot) return;
       var listEl = modalRoot.querySelector('[data-testid="review-photos-list"]');
       if (listEl && typeof Modals.renderReviewPhotosListInner === 'function') {
-        listEl.innerHTML = Modals.renderReviewPhotosListInner(ui.reviewModal.photos, getDeps());
+        var photoDeps = Object.assign(getDeps(), {
+          processingPhotos: Boolean(ui.reviewModal.processingPhotos)
+        });
+        listEl.innerHTML = Modals.renderReviewPhotosListInner(ui.reviewModal.photos, photoDeps);
       }
       updateReviewErrorInPlace();
     }
@@ -17804,6 +20616,7 @@
       var weekMetrics = computeMetrics();
       var activeShop = getActiveShopData();
       updateHeaderKPIsAndFooter(weekMetrics, activeShop);
+      updateAccountMenuButton();
 
       var container = document.getElementById('app-content');
       if (!container) return;
@@ -17850,12 +20663,29 @@
     }
 
     function resetAllModalOpenFlags() {
+      ui.accountModal.open = false;
+      ui.adminModal.open = false;
       ui.mealEditor.open = false;
       ui.dishModal.open = false;
       ui.randomizerModal.open = false;
       ui.goalsModal.open = false;
       ui.reviewModal.open = false;
       ui.photoLightbox.open = false;
+    }
+
+    function openAccountModal(editingCloudConfig) {
+      var cfg = (CloudAuth && typeof CloudAuth.getConfig === 'function') ? CloudAuth.getConfig() : null;
+      resetAllModalOpenFlags();
+      ui.accountModal = {
+        open: true,
+        editingCloudConfig: Boolean(editingCloudConfig),
+        urlInput: (cfg && typeof cfg.url === 'string') ? cfg.url : '',
+        keyInput: (cfg && typeof cfg.anonKey === 'string') ? cfg.anonKey : '',
+        syncing: false,
+        error: '',
+        info: ''
+      };
+      renderModals();
     }
 
     function openMealEditor(dayId, mealKey) {
@@ -17974,7 +20804,9 @@
             id: pid,
             name: typeof p.name === 'string' ? p.name : '',
             label: typeof p.label === 'string' ? p.label : '',
-            dataUrl: (pid && photoUrls[pid]) ? photoUrls[pid] : (typeof p.dataUrl === 'string' ? p.dataUrl : '')
+            dataUrl: (pid && photoUrls[pid]) ? photoUrls[pid] : (typeof p.dataUrl === 'string' ? p.dataUrl : ''),
+            thumbDataUrl: typeof p.thumbDataUrl === 'string' ? p.thumbDataUrl : '',
+            cloudPath: typeof p.cloudPath === 'string' ? p.cloudPath : ''
           };
         }) : [];
 
@@ -17994,6 +20826,7 @@
           notas: typeof editingReview.notas === 'string' ? editingReview.notas : '',
           photos: existingPhotos,
           removedPhotoIds: [],
+          processingPhotos: false,
           error: ''
         };
       } else {
@@ -18013,10 +20846,59 @@
           notas: '',
           photos: [],
           removedPhotoIds: [],
+          processingPhotos: false,
           error: ''
         };
       }
       renderModals();
+    }
+
+    function ensureLightboxFullResPhoto() {
+      if (!ui.photoLightbox.open || !Array.isArray(ui.photoLightbox.photos) || ui.photoLightbox.photos.length === 0) {
+        return;
+      }
+      var idx = ui.photoLightbox.index || 0;
+      var cur = ui.photoLightbox.photos[idx];
+      if (!cur || !cur.id || photoUrls[cur.id]) return;
+
+      var pid = String(cur.id);
+      var snapshotGen = authGeneration;
+      var snapshotAccountId = auth.activeAccountId;
+
+      function tryCloudSigned() {
+        if (!isApprovedCloudUser() || typeof auth.client.getSignedPhotoUrl !== 'function') return;
+        auth.client.getSignedPhotoUrl(pid).then(function (res) {
+          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+          if (res && res.ok && res.signedUrl) {
+            photoUrls[pid] = res.signedUrl;
+            cur.url = res.signedUrl;
+            if (ui.photoLightbox.open) {
+              renderModals();
+            }
+          }
+        }).catch(function () {
+          // ignore
+        });
+      }
+
+      if (photoStore && typeof photoStore.getPhoto === 'function') {
+        photoStore.getPhoto(getPhotoStoreKey(pid)).then(function (storedUrl) {
+          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+          if (typeof storedUrl === 'string' && storedUrl) {
+            photoUrls[pid] = storedUrl;
+            cur.url = storedUrl;
+            if (ui.photoLightbox.open) {
+              renderModals();
+            }
+            return;
+          }
+          tryCloudSigned();
+        }).catch(function () {
+          tryCloudSigned();
+        });
+      } else {
+        tryCloudSigned();
+      }
     }
 
     function openPhotoLightbox(reviewId, photoId) {
@@ -18043,7 +20925,10 @@
           id: pid,
           name: ph.name || '',
           label: ph.label || '',
-          url: (photoUrls[pid] || ph.dataUrl || '')
+          url: (photoUrls[pid] || ph.dataUrl || ''),
+          dataUrl: typeof ph.dataUrl === 'string' ? ph.dataUrl : '',
+          thumbDataUrl: typeof ph.thumbDataUrl === 'string' ? ph.thumbDataUrl : '',
+          cloudPath: typeof ph.cloudPath === 'string' ? ph.cloudPath : ''
         });
       }
       if (list.length === 0) return;
@@ -18057,10 +20942,13 @@
         index: targetIdx
       };
       renderModals();
+      ensureLightboxFullResPhoto();
     }
 
     function closeAllCustomModals() {
-      var changed = ui.mealEditor.open ||
+      var changed = ui.accountModal.open ||
+        ui.adminModal.open ||
+        ui.mealEditor.open ||
         ui.dishModal.open ||
         ui.randomizerModal.open ||
         ui.goalsModal.open ||
@@ -18108,35 +20996,35 @@
     function readAndCompressImageFile(file) {
       return new Promise(function (resolve) {
         if (!file || typeof FileReader === 'undefined') {
-          resolve(null);
+          resolve({ ok: false, error: 'No se pudo leer la imagen seleccionada.' });
           return;
         }
         var reader = new FileReader();
-        reader.onerror = function () { resolve(null); };
+        reader.onerror = function () { resolve({ ok: false, error: 'No se pudo leer la imagen seleccionada.' }); };
         reader.onload = function () {
           var rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
           if (!rawDataUrl || !/^data:image\//i.test(rawDataUrl)) {
-            resolve(null);
+            resolve({ ok: false, error: 'Formato de archivo no compatible.' });
             return;
           }
           var photoId = 'ph-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
           var photoName = typeof file.name === 'string' ? file.name : 'foto.jpg';
           var isSvg = /^data:image\/svg\+xml/i.test(rawDataUrl) || (file.type && /svg/i.test(file.type));
           if (isSvg || typeof Image === 'undefined' || typeof document === 'undefined') {
-            resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+            resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
             return;
           }
           try {
             var img = new Image();
             img.onerror = function () {
-              resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+              resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
             };
             img.onload = function () {
               try {
                 var w = img.naturalWidth || img.width || 0;
                 var h = img.naturalHeight || img.height || 0;
                 if (w <= 0 || h <= 0) {
-                  resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+                  resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
                   return;
                 }
                 var maxDim = 1024;
@@ -18148,7 +21036,7 @@
                 canvas.height = th;
                 var ctx = canvas.getContext('2d');
                 if (!ctx) {
-                  resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+                  resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
                   return;
                 }
                 ctx.fillStyle = '#FFFFFF';
@@ -18158,20 +21046,20 @@
                 var finalUrl = (typeof compressed === 'string' && /^data:image\//i.test(compressed) && compressed.length < rawDataUrl.length)
                   ? compressed
                   : rawDataUrl;
-                resolve({ id: photoId, name: photoName, label: '', dataUrl: finalUrl });
+                resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: finalUrl, thumbDataUrl: finalUrl });
               } catch (_canvasErr) {
-                resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+                resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
               }
             };
             img.src = rawDataUrl;
           } catch (_imgErr) {
-            resolve({ id: photoId, name: photoName, label: '', dataUrl: rawDataUrl });
+            resolve({ ok: true, id: photoId, name: photoName, label: '', dataUrl: rawDataUrl, thumbDataUrl: rawDataUrl });
           }
         };
         try {
           reader.readAsDataURL(file);
         } catch (_readErr) {
-          resolve(null);
+          resolve({ ok: false, error: 'No se pudo leer la imagen seleccionada.' });
         }
       });
     }
@@ -18184,19 +21072,47 @@
       }
       if (files.length === 0) return;
 
-      Promise.all(files.map(readAndCompressImageFile)).then(function (results) {
+      ui.reviewModal.processingPhotos = true;
+      ui.reviewModal.error = '';
+      updateReviewPhotosListInPlace();
+
+      var processorFn = (MediaProcessor && typeof MediaProcessor.processImageFile === 'function')
+        ? function (file) { return MediaProcessor.processImageFile(file); }
+        : readAndCompressImageFile;
+
+      Promise.all(files.map(function (f) {
+        return Promise.resolve().then(function () { return processorFn(f); }).catch(function () {
+          return { ok: false, error: 'No se pudo procesar la imagen seleccionada.' };
+        });
+      })).then(function (results) {
+        ui.reviewModal.processingPhotos = false;
         if (!ui.reviewModal.open) return;
         var added = 0;
+        var firstError = '';
         for (var j = 0; j < results.length; j++) {
-          if (results[j] && results[j].dataUrl) {
-            ui.reviewModal.photos.push(results[j]);
+          var res = results[j];
+          if (res && res.ok !== false && res.dataUrl) {
+            var pid = res.id || ('ph-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7));
+            var thumbUrl = (typeof res.thumbDataUrl === 'string' && res.thumbDataUrl) ? res.thumbDataUrl : res.dataUrl;
+            photoUrls[pid] = res.dataUrl;
+            ui.reviewModal.photos.push({
+              id: pid,
+              name: typeof res.name === 'string' ? res.name : 'foto.jpg',
+              label: typeof res.label === 'string' ? res.label : '',
+              dataUrl: res.dataUrl,
+              thumbDataUrl: thumbUrl
+            });
             added++;
+          } else if (res && typeof res.error === 'string' && res.error && !firstError) {
+            firstError = res.error;
           }
         }
-        if (added > 0) {
+        if (firstError) {
+          ui.reviewModal.error = firstError;
+        } else if (added > 0) {
           ui.reviewModal.error = '';
-          updateReviewPhotosListInPlace();
         }
+        updateReviewPhotosListInPlace();
       });
     }
 
@@ -18273,6 +21189,39 @@
       showToast('Objetivos restaurados a valores por defecto');
     }
 
+    function uploadReviewPhotosInBackground(uploads, snapshotGen, snapshotAccountId) {
+      if (!Array.isArray(uploads) || uploads.length === 0) return;
+      if (!isApprovedCloudUser() || typeof auth.client.uploadPhoto !== 'function') return;
+
+      Promise.all(uploads.map(function (item) {
+        return auth.client.uploadPhoto(item.photoId, item.dataUrl).then(function (res) {
+          return { photoId: item.photoId, path: (res && res.ok && res.path) ? res.path : null };
+        }).catch(function () {
+          return { photoId: item.photoId, path: null };
+        });
+      })).then(function (results) {
+        if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+        var updatedAny = false;
+        var reviews = Array.isArray(state.progressReviews) ? state.progressReviews : [];
+        for (var i = 0; i < results.length; i++) {
+          var r = results[i];
+          if (!r || !r.path) continue;
+          for (var revIdx = 0; revIdx < reviews.length; revIdx++) {
+            var revPhotos = reviews[revIdx] && Array.isArray(reviews[revIdx].photos) ? reviews[revIdx].photos : [];
+            for (var pIdx = 0; pIdx < revPhotos.length; pIdx++) {
+              if (revPhotos[pIdx] && String(revPhotos[pIdx].id) === String(r.photoId)) {
+                revPhotos[pIdx].cloudPath = r.path;
+                updatedAny = true;
+              }
+            }
+          }
+        }
+        if (updatedAny) {
+          persist();
+        }
+      });
+    }
+
     function handleReviewModalSave() {
       var fecha = String(ui.reviewModal.fecha || '').trim();
       if (!isValidIsoDate(fecha)) {
@@ -18312,6 +21261,7 @@
 
       var lightPhotos = [];
       var keptPhotoIds = {};
+      var pendingCloudUploads = [];
       for (var pIdx = 0; pIdx < photos.length; pIdx++) {
         var ph = photos[pIdx];
         if (!ph || !ph.id) continue;
@@ -18320,10 +21270,16 @@
         var dataUrl = (typeof ph.dataUrl === 'string' && ph.dataUrl)
           ? ph.dataUrl
           : (typeof photoUrls[pid] === 'string' ? photoUrls[pid] : '');
+        var thumbDataUrl = (typeof ph.thumbDataUrl === 'string' && ph.thumbDataUrl)
+          ? ph.thumbDataUrl
+          : ((dataUrl && /^data:image\//i.test(dataUrl) && dataUrl.length <= 150000) ? dataUrl : '');
         if (dataUrl) {
           photoUrls[pid] = dataUrl;
           if (photoStore && typeof photoStore.putPhoto === 'function') {
-            photoStore.putPhoto(pid, dataUrl);
+            photoStore.putPhoto(getPhotoStoreKey(pid), dataUrl);
+          }
+          if (isApprovedCloudUser() && /^data:image\//i.test(dataUrl) && !ph.cloudPath) {
+            pendingCloudUploads.push({ photoId: pid, dataUrl: dataUrl });
           }
         }
         var meta = {
@@ -18331,6 +21287,12 @@
           name: typeof ph.name === 'string' ? ph.name : '',
           label: typeof ph.label === 'string' ? ph.label.trim() : ''
         };
+        if (thumbDataUrl) {
+          meta.thumbDataUrl = thumbDataUrl;
+        }
+        if (typeof ph.cloudPath === 'string' && ph.cloudPath.trim()) {
+          meta.cloudPath = ph.cloudPath.trim();
+        }
         if (dataUrl && (dataUrl.length < 80 * 1024 || (!hasIndexedDB && dataUrl.length < 350 * 1024))) {
           meta.dataUrl = dataUrl;
         }
@@ -18343,7 +21305,10 @@
         if (remId && !keptPhotoIds[remId]) {
           delete photoUrls[remId];
           if (photoStore && typeof photoStore.deletePhoto === 'function') {
-            photoStore.deletePhoto(remId);
+            photoStore.deletePhoto(getPhotoStoreKey(remId));
+          }
+          if (isApprovedCloudUser() && typeof auth.client.deletePhoto === 'function') {
+            auth.client.deletePhoto(remId);
           }
         }
       }
@@ -18369,6 +21334,664 @@
       renderModals();
       render();
       showToast(isEditing ? 'Revisión semanal actualizada' : 'Revisión semanal guardada');
+
+      if (pendingCloudUploads.length > 0) {
+        uploadReviewPhotosInBackground(pendingCloudUploads, authGeneration, auth.activeAccountId);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cloud Auth, Account Isolation, Sync & Admin Management
+    // -------------------------------------------------------------------------
+    function hasStoredLocalPartition(accountId) {
+      try {
+        if (typeof localStorage === 'undefined' || typeof State.getAccountStorageKey !== 'function') {
+          return false;
+        }
+        return localStorage.getItem(State.getAccountStorageKey(accountId)) !== null;
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    function activateApprovedAccount(profile, gen) {
+      if (!profile || !profile.id) return;
+      var accountId = String(profile.id);
+      auth.profile = profile;
+      auth.activeAccountId = accountId;
+      auth.loading = true;
+      auth.error = '';
+      auth.info = '';
+
+      var hadLocalData = hasStoredLocalPartition(accountId);
+      var localState = typeof State.loadState === 'function'
+        ? State.loadState(undefined, accountId)
+        : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
+      localState.shopSearch = '';
+      localState.semanalSubView = 'timeline';
+
+      photoUrls = {};
+      state = localState;
+
+      function finishActivation() {
+        if (gen !== authGeneration) return;
+        auth.blockingGate = false;
+        auth.loading = false;
+        auth.error = '';
+        auth.info = '';
+        auth.view = 'login';
+        renderAuthAndAccountOverlays();
+        render();
+        hydratePhotosFromStore();
+      }
+
+      if (!auth.client || typeof auth.client.pullState !== 'function') {
+        auth.syncStatus = 'offline';
+        finishActivation();
+        return;
+      }
+
+      auth.syncStatus = 'syncing';
+      auth.client.pullState().then(function (pullRes) {
+        if (gen !== authGeneration) return;
+        if (pullRes && pullRes.ok) {
+          if (pullRes.state && typeof pullRes.state === 'object') {
+            var cloudTs = Date.parse(pullRes.updatedAt || pullRes.state.updatedAt || '');
+            var localTs = Date.parse(localState.updatedAt || '');
+            var shouldUseCloud = !hadLocalData ||
+              !Number.isFinite(localTs) ||
+              (Number.isFinite(cloudTs) && cloudTs >= localTs);
+
+            if (shouldUseCloud) {
+              var migrated = typeof State.migrateState === 'function'
+                ? State.migrateState(pullRes.state)
+                : pullRes.state;
+              if (pullRes.updatedAt && !migrated.updatedAt) {
+                migrated.updatedAt = pullRes.updatedAt;
+              }
+              migrated.shopSearch = '';
+              migrated.semanalSubView = 'timeline';
+              state = migrated;
+              if (typeof State.saveState === 'function') {
+                State.saveState(state, undefined, accountId);
+              }
+              auth.syncStatus = 'synced';
+              auth.lastSyncAt = formatSyncTime();
+            } else {
+              // Local partition is strictly newer than cloud -> push local state
+              auth.syncStatus = 'synced';
+              auth.lastSyncAt = formatSyncTime();
+              if (typeof auth.client.pushState === 'function') {
+                auth.client.pushState(state, state.updatedAt || new Date().toISOString());
+              }
+            }
+          } else {
+            // Cloud has no state yet -> push local state if any exists
+            auth.syncStatus = 'synced';
+            auth.lastSyncAt = formatSyncTime();
+            if (hadLocalData && typeof auth.client.pushState === 'function') {
+              auth.client.pushState(state, state.updatedAt || new Date().toISOString());
+            }
+          }
+        } else {
+          auth.syncStatus = 'offline';
+        }
+        finishActivation();
+      }).catch(function () {
+        if (gen !== authGeneration) return;
+        auth.syncStatus = 'offline';
+        finishActivation();
+      });
+    }
+
+    function checkProfileAndEnter(gen, isRecheck) {
+      if (!auth.client || typeof auth.client.getMyProfile !== 'function') {
+        auth.loading = false;
+        auth.blockingGate = true;
+        auth.error = 'Cliente de autenticación no disponible.';
+        renderAuthAndAccountOverlays();
+        return;
+      }
+
+      auth.client.getMyProfile().then(function (profRes) {
+        if (gen !== authGeneration) return;
+        if (!profRes || !profRes.ok) {
+          var remainingSession = typeof auth.client.getSession === 'function' ? auth.client.getSession() : null;
+          if (!remainingSession) {
+            auth.session = null;
+            auth.profile = null;
+            auth.activeAccountId = null;
+            auth.view = 'login';
+            auth.mode = 'login';
+          }
+          auth.loading = false;
+          auth.blockingGate = true;
+          auth.error = (profRes && profRes.error) || 'No se pudo comprobar tu perfil.';
+          renderAuthAndAccountOverlays();
+          return;
+        }
+
+        var profile = profRes.profile;
+        if (!profile) {
+          var fallbackEmail = (auth.session && auth.session.user && auth.session.user.email) || auth.email || '';
+          var fallbackId = (auth.session && auth.session.user && auth.session.user.id) || '';
+          auth.profile = {
+            id: fallbackId,
+            email: fallbackEmail,
+            display_name: auth.name || '',
+            role: 'user',
+            status: 'pending'
+          };
+          auth.loading = false;
+          auth.blockingGate = true;
+          auth.view = 'pending';
+          if (isRecheck) {
+            auth.info = 'Tu cuenta sigue pendiente de aprobación por el administrador.';
+          }
+          renderAuthAndAccountOverlays();
+          return;
+        }
+
+        auth.profile = profile;
+        var status = typeof profile.status === 'string' ? profile.status.trim().toLowerCase() : 'pending';
+        if (status === 'approved') {
+          activateApprovedAccount(profile, gen);
+        } else if (status === 'rejected') {
+          auth.loading = false;
+          auth.blockingGate = true;
+          auth.view = 'rejected';
+          auth.info = '';
+          renderAuthAndAccountOverlays();
+        } else {
+          auth.loading = false;
+          auth.blockingGate = true;
+          auth.view = 'pending';
+          if (isRecheck) {
+            auth.info = 'Tu cuenta sigue pendiente de aprobación por el administrador.';
+          }
+          renderAuthAndAccountOverlays();
+        }
+      }).catch(function () {
+        if (gen !== authGeneration) return;
+        auth.loading = false;
+        auth.blockingGate = true;
+        auth.error = 'Error de conexión al verificar el estado de tu cuenta.';
+        renderAuthAndAccountOverlays();
+      });
+    }
+
+    function bootstrapCloudAuth() {
+      authGeneration++;
+      var gen = authGeneration;
+      cancelPendingCloudPush();
+
+      var configured = Boolean(CloudAuth && typeof CloudAuth.isConfigured === 'function' && CloudAuth.isConfigured());
+      auth.configured = configured;
+
+      if (!configured) {
+        auth.client = null;
+        auth.session = null;
+        auth.profile = null;
+        auth.activeAccountId = null;
+        auth.blockingGate = false;
+        auth.loading = false;
+        auth.error = '';
+        auth.info = '';
+        auth.syncStatus = 'local';
+        renderAuthAndAccountOverlays();
+        render();
+        hydratePhotosFromStore();
+        return;
+      }
+
+      auth.client = typeof CloudAuth.createClient === 'function' ? CloudAuth.createClient() : null;
+      var existingSession = (auth.client && typeof auth.client.getSession === 'function')
+        ? auth.client.getSession()
+        : null;
+
+      if (!existingSession) {
+        auth.session = null;
+        auth.profile = null;
+        auth.activeAccountId = null;
+        auth.blockingGate = true;
+        auth.loading = false;
+        auth.view = 'login';
+        auth.mode = 'login';
+        auth.syncStatus = 'idle';
+        photoUrls = {};
+        state = typeof State.createDefaultState === 'function' ? State.createDefaultState() : {};
+        var appEl = document.getElementById('app-content');
+        if (appEl) appEl.innerHTML = '';
+        renderAuthAndAccountOverlays();
+        return;
+      }
+
+      auth.session = existingSession;
+      auth.blockingGate = true;
+      auth.loading = true;
+      auth.error = '';
+      auth.info = '';
+      renderAuthAndAccountOverlays();
+      checkProfileAndEnter(gen, false);
+    }
+
+    function handleAuthSubmit() {
+      var gateRoot = document.getElementById('auth-gate-root');
+      var emailEl = gateRoot ? gateRoot.querySelector('[data-testid="auth-email-input"]') : null;
+      var passEl = gateRoot ? gateRoot.querySelector('[data-testid="auth-password-input"]') : null;
+      var nameEl = gateRoot ? gateRoot.querySelector('[data-testid="auth-name-input"]') : null;
+
+      var email = (emailEl ? emailEl.value : (auth.email || '')).trim();
+      var password = passEl ? passEl.value : (auth.password || '');
+      var displayName = (nameEl ? nameEl.value : (auth.name || '')).trim();
+
+      auth.email = email;
+      auth.password = password;
+      auth.name = displayName;
+
+      if (!email || !email.includes('@')) {
+        auth.error = 'Introduce un correo electrónico válido.';
+        auth.info = '';
+        updateAuthGateStatusInPlace();
+        return;
+      }
+      if (!password) {
+        auth.error = 'Introduce tu contraseña.';
+        auth.info = '';
+        updateAuthGateStatusInPlace();
+        return;
+      }
+      if (auth.mode === 'signup' && password.length < 6) {
+        auth.error = 'La contraseña debe tener al menos 6 caracteres.';
+        auth.info = '';
+        updateAuthGateStatusInPlace();
+        return;
+      }
+
+      if (!auth.client && CloudAuth && typeof CloudAuth.createClient === 'function') {
+        auth.client = CloudAuth.createClient();
+      }
+      if (!auth.client) {
+        auth.error = 'Supabase no está configurado correctamente.';
+        updateAuthGateStatusInPlace();
+        return;
+      }
+
+      var gen = authGeneration;
+      auth.loading = true;
+      auth.error = '';
+      auth.info = '';
+      renderAuthAndAccountOverlays();
+
+      if (auth.mode === 'signup') {
+        auth.client.signUp(email, password, displayName).then(function (res) {
+          if (gen !== authGeneration) return;
+          if (!res || !res.ok) {
+            auth.loading = false;
+            auth.error = (res && res.error) || 'No se pudo crear la cuenta.';
+            renderAuthAndAccountOverlays();
+            return;
+          }
+          auth.password = '';
+          if (res.needsEmailConfirm || !res.session) {
+            auth.loading = false;
+            auth.session = null;
+            auth.profile = null;
+            auth.info = 'Solicitud registrada. Revisa tu correo para confirmar tu cuenta y espera la aprobación del administrador.';
+            renderAuthAndAccountOverlays();
+            return;
+          }
+          auth.session = res.session;
+          checkProfileAndEnter(gen, false);
+        }).catch(function () {
+          if (gen !== authGeneration) return;
+          auth.loading = false;
+          auth.error = 'Error de conexión al crear la cuenta.';
+          renderAuthAndAccountOverlays();
+        });
+      } else {
+        auth.client.signIn(email, password).then(function (res) {
+          if (gen !== authGeneration) return;
+          if (!res || !res.ok || !res.session) {
+            auth.loading = false;
+            auth.error = (res && res.error) || 'Credenciales incorrectas.';
+            renderAuthAndAccountOverlays();
+            return;
+          }
+          auth.password = '';
+          auth.session = res.session;
+          checkProfileAndEnter(gen, false);
+        }).catch(function () {
+          if (gen !== authGeneration) return;
+          auth.loading = false;
+          auth.error = 'Error de conexión al iniciar sesión.';
+          renderAuthAndAccountOverlays();
+        });
+      }
+    }
+
+    function handleAuthLogout() {
+      authGeneration++;
+      cancelPendingCloudPush();
+      resetAllModalOpenFlags();
+
+      var activeClient = auth.client;
+      if (activeClient && typeof activeClient.signOut === 'function') {
+        activeClient.signOut();
+      }
+      if (activeClient && typeof activeClient.clearSession === 'function') {
+        activeClient.clearSession();
+      }
+
+      photoUrls = {};
+      auth.session = null;
+      auth.profile = null;
+      auth.activeAccountId = null;
+      auth.loading = false;
+      auth.error = '';
+      auth.info = '';
+      auth.password = '';
+      auth.lastSyncAt = '';
+      auth.syncStatus = auth.configured ? 'idle' : 'local';
+
+      state = typeof State.createDefaultState === 'function' ? State.createDefaultState() : {};
+      state.shopSearch = '';
+      state.semanalSubView = 'timeline';
+      ui.confirmDeleteDishId = null;
+      ui.confirmDeleteReviewId = null;
+
+      var appEl = document.getElementById('app-content');
+      if (appEl) appEl.innerHTML = '';
+
+      if (auth.configured) {
+        auth.blockingGate = true;
+        auth.view = 'login';
+        auth.mode = 'login';
+      } else {
+        auth.blockingGate = false;
+      }
+
+      renderAuthAndAccountOverlays();
+      if (!auth.blockingGate) {
+        render();
+      }
+      showToast('Sesión cerrada');
+    }
+
+    function handleSaveCloudConfig() {
+      var modalRootEl = document.getElementById('modal-root');
+      var urlEl = modalRootEl ? modalRootEl.querySelector('[data-testid="cloud-url-input"]') : null;
+      var keyEl = modalRootEl ? modalRootEl.querySelector('[data-testid="cloud-key-input"]') : null;
+
+      var urlVal = (urlEl ? urlEl.value : ui.accountModal.urlInput || '').trim();
+      var keyVal = (keyEl ? keyEl.value : ui.accountModal.keyInput || '').trim();
+      ui.accountModal.urlInput = urlVal;
+      ui.accountModal.keyInput = keyVal;
+
+      if (!CloudAuth || typeof CloudAuth.setConfig !== 'function') {
+        ui.accountModal.error = 'Módulo de conexión nube no disponible.';
+        ui.accountModal.info = '';
+        updateAccountModalStatusInPlace();
+        return;
+      }
+
+      var saveRes = CloudAuth.setConfig({ url: urlVal, anonKey: keyVal });
+      if (!saveRes || !saveRes.ok) {
+        ui.accountModal.error = (saveRes && saveRes.error) || 'URL o clave anonKey de Supabase no válidas.';
+        ui.accountModal.info = '';
+        updateAccountModalStatusInPlace();
+        return;
+      }
+
+      ui.accountModal.open = false;
+      ui.accountModal.error = '';
+      ui.accountModal.info = '';
+      bootstrapCloudAuth();
+      showToast('Conexión nube guardada');
+    }
+
+    function handleClearCloudConfig() {
+      authGeneration++;
+      cancelPendingCloudPush();
+      if (auth.client && typeof auth.client.clearSession === 'function') {
+        auth.client.clearSession();
+      }
+      if (CloudAuth && typeof CloudAuth.clearConfig === 'function') {
+        CloudAuth.clearConfig();
+      }
+      var stillConfigured = Boolean(CloudAuth && typeof CloudAuth.isConfigured === 'function' && CloudAuth.isConfigured());
+      auth.configured = stillConfigured;
+      auth.client = stillConfigured && typeof CloudAuth.createClient === 'function' ? CloudAuth.createClient() : null;
+      auth.session = null;
+      auth.profile = null;
+      auth.activeAccountId = null;
+      auth.loading = false;
+      auth.error = '';
+      auth.info = '';
+      auth.password = '';
+      auth.lastSyncAt = '';
+      auth.syncStatus = stillConfigured ? 'idle' : 'local';
+
+      resetAllModalOpenFlags();
+      photoUrls = {};
+
+      if (!stillConfigured) {
+        auth.blockingGate = false;
+        state = typeof State.loadState === 'function'
+          ? State.loadState()
+          : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
+        state.shopSearch = '';
+        state.semanalSubView = 'timeline';
+        renderAuthAndAccountOverlays();
+        render();
+        hydratePhotosFromStore();
+        showToast('Servidor nube desconectado (modo local)');
+      } else {
+        auth.blockingGate = true;
+        auth.view = 'login';
+        auth.mode = 'login';
+        state = typeof State.createDefaultState === 'function' ? State.createDefaultState() : {};
+        var appEl = document.getElementById('app-content');
+        if (appEl) appEl.innerHTML = '';
+        renderAuthAndAccountOverlays();
+      }
+    }
+
+    function handleCloudSyncNow() {
+      if (!isApprovedCloudUser() || typeof auth.client.pushState !== 'function') return;
+      cancelPendingCloudPush();
+      var snapshotGen = authGeneration;
+      var snapshotAccountId = auth.activeAccountId;
+
+      ui.accountModal.syncing = true;
+      ui.accountModal.error = '';
+      ui.accountModal.info = '';
+      auth.syncStatus = 'syncing';
+      renderModals();
+
+      state.updatedAt = new Date().toISOString();
+      if (typeof State.saveState === 'function') {
+        State.saveState(state, undefined, snapshotAccountId);
+      }
+      var payload = typeof State.migrateState === 'function' ? State.migrateState(state) : state;
+      auth.client.pushState(payload, state.updatedAt).then(function (res) {
+        if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+        ui.accountModal.syncing = false;
+        if (res && res.ok) {
+          auth.syncStatus = 'synced';
+          auth.lastSyncAt = formatSyncTime();
+          ui.accountModal.info = 'Datos sincronizados correctamente con la nube.';
+          ui.accountModal.error = '';
+        } else {
+          auth.syncStatus = 'error';
+          ui.accountModal.error = (res && res.error) || 'No se pudo sincronizar con la nube.';
+          ui.accountModal.info = '';
+        }
+        renderModals();
+      }).catch(function () {
+        if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
+        ui.accountModal.syncing = false;
+        auth.syncStatus = 'error';
+        ui.accountModal.error = 'Error de conexión al sincronizar.';
+        renderModals();
+      });
+    }
+
+    function handleExportAccountJson() {
+      try {
+        var jsonStr = JSON.stringify(state, null, 2);
+        var blob = new Blob([jsonStr], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'plan-comidas-backup-' + getTodayIsoDate() + '.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () {
+          try { URL.revokeObjectURL(url); } catch (_eRev) {}
+        }, 1000);
+        ui.accountModal.info = 'Copia de seguridad JSON exportada.';
+        ui.accountModal.error = '';
+        updateAccountModalStatusInPlace();
+        showToast('Copia de seguridad JSON exportada');
+      } catch (_err) {
+        ui.accountModal.error = 'No se pudo exportar la copia de seguridad.';
+        ui.accountModal.info = '';
+        updateAccountModalStatusInPlace();
+      }
+    }
+
+    function handleImportAccountJson(file) {
+      if (!file) return;
+      function processText(rawText) {
+        try {
+          var parsed = JSON.parse(rawText);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Formato inválido');
+          }
+          var migrated = typeof State.migrateState === 'function' ? State.migrateState(parsed) : parsed;
+          migrated.shopSearch = '';
+          migrated.semanalSubView = 'timeline';
+          state = migrated;
+          photoUrls = {};
+          var revs = Array.isArray(state.progressReviews) ? state.progressReviews : [];
+          for (var i = 0; i < revs.length; i++) {
+            var phs = revs[i] && Array.isArray(revs[i].photos) ? revs[i].photos : [];
+            for (var j = 0; j < phs.length; j++) {
+              var ph = phs[j];
+              if (ph && ph.id && typeof ph.dataUrl === 'string' && ph.dataUrl) {
+                photoUrls[ph.id] = ph.dataUrl;
+                if (photoStore && typeof photoStore.putPhoto === 'function') {
+                  photoStore.putPhoto(getPhotoStoreKey(ph.id), ph.dataUrl);
+                }
+              }
+            }
+          }
+          persist();
+          ui.accountModal.info = 'Copia de seguridad importada correctamente.';
+          ui.accountModal.error = '';
+          renderModals();
+          if (!auth.blockingGate) {
+            render();
+          }
+          hydratePhotosFromStore();
+          showToast('Datos importados correctamente');
+        } catch (_parseErr) {
+          ui.accountModal.error = 'El archivo seleccionado no es una copia JSON válida.';
+          ui.accountModal.info = '';
+          updateAccountModalStatusInPlace();
+        }
+      }
+
+      if (typeof file.text === 'function') {
+        file.text().then(processText).catch(function () {
+          ui.accountModal.error = 'No se pudo leer el archivo seleccionado.';
+          ui.accountModal.info = '';
+          updateAccountModalStatusInPlace();
+        });
+      } else if (typeof FileReader !== 'undefined') {
+        var reader = new FileReader();
+        reader.onload = function () { processText(String(reader.result || '')); };
+        reader.onerror = function () {
+          ui.accountModal.error = 'No se pudo leer el archivo seleccionado.';
+          ui.accountModal.info = '';
+          updateAccountModalStatusInPlace();
+        };
+        reader.readAsText(file);
+      }
+    }
+
+    function loadAdminProfiles() {
+      if (!isApprovedCloudUser() || !auth.profile || auth.profile.role !== 'admin') return;
+      if (typeof auth.client.adminListProfiles !== 'function') return;
+
+      var snapshotGen = authGeneration;
+      ui.adminModal.loading = true;
+      ui.adminModal.error = '';
+      renderModals();
+
+      auth.client.adminListProfiles().then(function (res) {
+        if (snapshotGen !== authGeneration || !ui.adminModal.open) return;
+        ui.adminModal.loading = false;
+        if (res && res.ok) {
+          ui.adminModal.profiles = Array.isArray(res.profiles) ? res.profiles : [];
+          ui.adminModal.error = '';
+        } else {
+          ui.adminModal.error = (res && res.error) || 'No se pudo cargar la lista de cuentas.';
+        }
+        renderModals();
+      }).catch(function () {
+        if (snapshotGen !== authGeneration || !ui.adminModal.open) return;
+        ui.adminModal.loading = false;
+        ui.adminModal.error = 'Error de conexión al cargar las cuentas.';
+        renderModals();
+      });
+    }
+
+    function openAdminPanel() {
+      if (!isApprovedCloudUser() || !auth.profile || auth.profile.role !== 'admin') return;
+      resetAllModalOpenFlags();
+      ui.adminModal = {
+        open: true,
+        loading: true,
+        profiles: [],
+        busyUserId: '',
+        error: ''
+      };
+      renderModals();
+      loadAdminProfiles();
+    }
+
+    function handleAdminSetStatus(targetUserId, newStatus) {
+      if (!targetUserId || !newStatus) return;
+      if (!isApprovedCloudUser() || !auth.profile || auth.profile.role !== 'admin') return;
+      if (typeof auth.client.adminSetUserStatus !== 'function') return;
+
+      var snapshotGen = authGeneration;
+      ui.adminModal.busyUserId = targetUserId;
+      ui.adminModal.error = '';
+      renderModals();
+
+      auth.client.adminSetUserStatus(targetUserId, newStatus).then(function (res) {
+        if (snapshotGen !== authGeneration) return;
+        ui.adminModal.busyUserId = '';
+        if (!res || !res.ok) {
+          ui.adminModal.error = (res && res.error) || 'No se pudo actualizar el estado del usuario.';
+          renderModals();
+          return;
+        }
+        var toastMsg = newStatus === 'approved'
+          ? 'Cuenta aprobada correctamente'
+          : (newStatus === 'rejected' ? 'Acceso rechazado / revocado' : 'Estado de cuenta actualizado');
+        showToast(toastMsg);
+        loadAdminProfiles();
+      }).catch(function () {
+        if (snapshotGen !== authGeneration) return;
+        ui.adminModal.busyUserId = '';
+        ui.adminModal.error = 'Error de conexión al actualizar la cuenta.';
+        renderModals();
+      });
     }
 
     function handleMealEditorSave() {
@@ -18576,6 +22199,13 @@
       btnHeaderGoals.addEventListener('click', openGoalsModal);
     }
 
+    var btnAccountMenu = document.querySelector('[data-testid="btn-account-menu"]') || document.getElementById('btn-account-menu');
+    if (btnAccountMenu) {
+      btnAccountMenu.addEventListener('click', function () {
+        openAccountModal(false);
+      });
+    }
+
     // Reset modal controls
     var btnOpenReset = document.getElementById('btn-open-reset');
     var btnCancelReset = document.getElementById('btn-cancel-reset');
@@ -18611,12 +22241,31 @@
           progress: Boolean(elProgress && elProgress.checked)
         };
 
+        var reviewsBeforeReset = (flags.progress && Array.isArray(state.progressReviews))
+          ? state.progressReviews.slice()
+          : [];
+
         if (typeof State.resetSelectiveState === 'function') {
           state = State.resetSelectiveState(state, flags);
         }
         if (flags.progress) {
           photoUrls = {};
-          if (photoStore && typeof photoStore.clearAll === 'function') {
+          if (auth.activeAccountId) {
+            for (var rr = 0; rr < reviewsBeforeReset.length; rr++) {
+              var rrPhotos = reviewsBeforeReset[rr] && Array.isArray(reviewsBeforeReset[rr].photos) ? reviewsBeforeReset[rr].photos : [];
+              for (var rp = 0; rp < rrPhotos.length; rp++) {
+                var rpId = rrPhotos[rp] && rrPhotos[rp].id;
+                if (rpId) {
+                  if (photoStore && typeof photoStore.deletePhoto === 'function') {
+                    photoStore.deletePhoto(getPhotoStoreKey(rpId));
+                  }
+                  if (isApprovedCloudUser() && typeof auth.client.deletePhoto === 'function') {
+                    auth.client.deletePhoto(rpId);
+                  }
+                }
+              }
+            }
+          } else if (photoStore && typeof photoStore.clearAll === 'function') {
             photoStore.clearAll();
           }
         }
@@ -18640,9 +22289,11 @@
         if (e.key === 'ArrowLeft') {
           ui.photoLightbox.index = (ui.photoLightbox.index - 1 + ui.photoLightbox.photos.length) % ui.photoLightbox.photos.length;
           renderModals();
+          ensureLightboxFullResPhoto();
         } else if (e.key === 'ArrowRight') {
           ui.photoLightbox.index = (ui.photoLightbox.index + 1) % ui.photoLightbox.photos.length;
           renderModals();
+          ensureLightboxFullResPhoto();
         }
       }
     });
@@ -18882,7 +22533,10 @@
               if (rpId) {
                 delete photoUrls[rpId];
                 if (photoStore && typeof photoStore.deletePhoto === 'function') {
-                  photoStore.deletePhoto(rpId);
+                  photoStore.deletePhoto(getPhotoStoreKey(rpId));
+                }
+                if (isApprovedCloudUser() && typeof auth.client.deletePhoto === 'function') {
+                  auth.client.deletePhoto(rpId);
                 }
               }
             }
@@ -19052,6 +22706,84 @@
     }
 
     // -------------------------------------------------------------------------
+    // Delegated Events inside #auth-gate-root
+    // -------------------------------------------------------------------------
+    var authGateRoot = document.getElementById('auth-gate-root');
+    if (authGateRoot) {
+      authGateRoot.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        var action = btn.dataset.action;
+
+        if (action === 'auth-set-mode') {
+          var nextMode = btn.dataset.mode === 'signup' ? 'signup' : 'login';
+          auth.mode = nextMode;
+          auth.view = nextMode;
+          auth.error = '';
+          auth.info = '';
+          renderAuthAndAccountOverlays();
+          return;
+        }
+        if (action === 'auth-submit') {
+          handleAuthSubmit();
+          return;
+        }
+        if (action === 'open-cloud-config') {
+          openAccountModal(true);
+          return;
+        }
+        if (action === 'auth-recheck-status') {
+          if (!auth.client && CloudAuth && typeof CloudAuth.createClient === 'function') {
+            auth.client = CloudAuth.createClient();
+          }
+          auth.loading = true;
+          auth.error = '';
+          auth.info = '';
+          renderAuthAndAccountOverlays();
+          checkProfileAndEnter(authGeneration, true);
+          return;
+        }
+        if (action === 'auth-logout') {
+          handleAuthLogout();
+          return;
+        }
+      });
+
+      authGateRoot.addEventListener('input', function (e) {
+        var el = e.target;
+        if (!el || !el.dataset) return;
+        if (el.dataset.action === 'auth-field-input') {
+          var field = el.dataset.field;
+          if (field === 'name' || field === 'email' || field === 'password') {
+            auth[field] = el.value;
+            if (auth.error) {
+              auth.error = '';
+              updateAuthGateStatusInPlace();
+            }
+          }
+        }
+      });
+
+      authGateRoot.addEventListener('change', function (e) {
+        var el = e.target;
+        if (!el || !el.dataset) return;
+        if (el.dataset.action === 'auth-field-input') {
+          var field = el.dataset.field;
+          if (field === 'name' || field === 'email' || field === 'password') {
+            auth[field] = el.value;
+          }
+        }
+      });
+
+      authGateRoot.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') {
+          e.preventDefault();
+          handleAuthSubmit();
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
     // Delegated Events inside #modal-root
     // -------------------------------------------------------------------------
     var modalRoot = document.getElementById('modal-root');
@@ -19065,6 +22797,56 @@
         var btn = e.target.closest('[data-action]');
         if (!btn) return;
         var action = btn.dataset.action;
+
+        // Account & Cloud Modal clicks
+        if (action === 'open-account-modal') {
+          openAccountModal(false);
+          return;
+        }
+        if (action === 'close-account-modal') {
+          ui.accountModal.open = false;
+          renderModals();
+          return;
+        }
+        if (action === 'cloud-save-config') {
+          handleSaveCloudConfig();
+          return;
+        }
+        if (action === 'cloud-clear-config') {
+          handleClearCloudConfig();
+          return;
+        }
+        if (action === 'cloud-sync-now') {
+          handleCloudSyncNow();
+          return;
+        }
+        if (action === 'export-account-json') {
+          handleExportAccountJson();
+          return;
+        }
+        if (action === 'auth-logout') {
+          handleAuthLogout();
+          return;
+        }
+        if (action === 'open-admin-panel') {
+          openAdminPanel();
+          return;
+        }
+
+        // Admin Users Modal clicks
+        if (action === 'admin-refresh-users') {
+          loadAdminProfiles();
+          return;
+        }
+        if (action === 'admin-set-status') {
+          handleAdminSetStatus(btn.dataset.userId, btn.dataset.status);
+          return;
+        }
+        if (action === 'close-admin-modal') {
+          ui.adminModal.open = false;
+          renderModals();
+          return;
+        }
 
         // Goals Modal clicks
         if (action === 'goals-calc-kcal') {
@@ -19120,6 +22902,7 @@
           if (prevTotal > 1) {
             ui.photoLightbox.index = (ui.photoLightbox.index - 1 + prevTotal) % prevTotal;
             renderModals();
+            ensureLightboxFullResPhoto();
           }
           return;
         }
@@ -19128,6 +22911,7 @@
           if (nextTotal > 1) {
             ui.photoLightbox.index = (ui.photoLightbox.index + 1) % nextTotal;
             renderModals();
+            ensureLightboxFullResPhoto();
           }
           return;
         }
@@ -19274,6 +23058,20 @@
         if (!el || !el.dataset) return;
         var action = el.dataset.action;
 
+        if (action === 'cloud-config-input') {
+          var cfgField = el.dataset.field;
+          if (cfgField === 'url') {
+            ui.accountModal.urlInput = el.value;
+          } else if (cfgField === 'anonKey') {
+            ui.accountModal.keyInput = el.value;
+          }
+          if (ui.accountModal.error) {
+            ui.accountModal.error = '';
+            updateAccountModalStatusInPlace();
+          }
+          return;
+        }
+
         if (action === 'goals-input') {
           var gField = el.dataset.field;
           if (gField === 'kcal' || gField === 'prot' || gField === 'carbs' || gField === 'grasas' || gField === 'pasos' || gField === 'diasEntreno') {
@@ -19387,6 +23185,22 @@
         if (!el || !el.dataset) return;
         var action = el.dataset.action;
 
+        if (action === 'cloud-config-input') {
+          var cfgField = el.dataset.field;
+          if (cfgField === 'url') {
+            ui.accountModal.urlInput = el.value;
+          } else if (cfgField === 'anonKey') {
+            ui.accountModal.keyInput = el.value;
+          }
+          return;
+        }
+        if (action === 'import-account-json') {
+          if (el.files && el.files.length > 0) {
+            handleImportAccountJson(el.files[0]);
+          }
+          el.value = '';
+          return;
+        }
         if (action === 'goals-input') {
           var gField = el.dataset.field;
           if (gField === 'kcal' || gField === 'prot' || gField === 'carbs' || gField === 'grasas' || gField === 'pasos' || gField === 'diasEntreno') {
@@ -19437,8 +23251,7 @@
       });
     }
 
-    render();
-    hydratePhotosFromStore();
+    bootstrapCloudAuth();
     return {
       render: render,
       getState: function () { return state; }
