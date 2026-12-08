@@ -82,6 +82,84 @@
     .animate-fade-in {
       animation: fadeIn 0.2s ease-out;
     }
+
+    /* ---- Diario v1.6: editor tipo cuaderno (renderJournal.js) ---- */
+    .jr-paper { background-image: linear-gradient(to bottom, transparent 31px, #E2E8F0 31px, #E2E8F0 32px); background-size: 100% 32px; }
+    html.dark .jr-paper { background-image: linear-gradient(to bottom, transparent 31px, #22304A 31px, #22304A 32px); }
+    .jr-title { height: 64px; line-height: 64px; font-size: 1.75rem; font-weight: 800; letter-spacing: -0.01em; }
+    .jr-doc { min-height: 50vh; font-size: 1rem; line-height: 32px; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; caret-color: #4F46E5; }
+    .jr-doc:empty::before { content: attr(data-placeholder); color: #94A3B8; pointer-events: none; }
+    .jr-doc p, .jr-doc div { margin: 0; }
+    .jr-doc h1 { margin: 0; font-size: 1.6rem; font-weight: 800; line-height: 64px; }
+    .jr-doc h2 { margin: 0; font-size: 1.2rem; font-weight: 700; line-height: 32px; }
+    .jr-doc b, .jr-doc strong { font-weight: 700; }
+    .jr-doc ul { margin: 0; padding-left: 1.5rem; list-style: disc; }
+    .jr-doc ol { margin: 0; padding-left: 1.5rem; list-style: decimal; }
+    .jr-doc hr { margin: 15px 0; border: 0; border-top: 2px solid #CBD5E1; }
+    html.dark .jr-doc hr { border-top-color: #334155; }
+    .jr-doc ul[data-todo="1"] { padding-left: 0; list-style: none; }
+    .jr-doc ul[data-todo="1"] > li { position: relative; padding-left: 28px; }
+    .jr-doc ul[data-todo="1"] > li::before { content: ''; position: absolute; left: 2px; top: 8px; width: 16px; height: 16px; border: 2px solid #94A3B8; border-radius: 4px; cursor: pointer; }
+    .jr-doc ul[data-todo="1"] > li[data-done="1"]::before { border-color: #10B981; background: #10B981 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center / 12px no-repeat; }
+    .jr-doc ul[data-todo="1"] > li[data-done="1"] { color: #94A3B8; text-decoration: line-through; }
+    /* Colores de texto (clase guardada o <font color> recién aplicado) y resaltados. */
+    .jr-c-gray, .jr-doc font[color="#64748b" i] { color: #64748B; }
+    .jr-c-red, .jr-doc font[color="#dc2626" i] { color: #DC2626; }
+    .jr-c-orange, .jr-doc font[color="#ea580c" i] { color: #EA580C; }
+    .jr-c-green, .jr-doc font[color="#16a34a" i] { color: #16A34A; }
+    .jr-c-blue, .jr-doc font[color="#2563eb" i] { color: #2563EB; }
+    .jr-c-purple, .jr-doc font[color="#9333ea" i] { color: #9333EA; }
+    .jr-doc font[color="#0f172a" i] { color: inherit; }
+    html.dark .jr-c-gray, html.dark .jr-doc font[color="#64748b" i] { color: #94A3B8; }
+    html.dark .jr-c-red, html.dark .jr-doc font[color="#dc2626" i] { color: #F87171; }
+    html.dark .jr-c-orange, html.dark .jr-doc font[color="#ea580c" i] { color: #FB923C; }
+    html.dark .jr-c-green, html.dark .jr-doc font[color="#16a34a" i] { color: #4ADE80; }
+    html.dark .jr-c-blue, html.dark .jr-doc font[color="#2563eb" i] { color: #60A5FA; }
+    html.dark .jr-c-purple, html.dark .jr-doc font[color="#9333ea" i] { color: #C084FC; }
+    .jr-h-yellow, .jr-hl-yellow { background-color: #FEF08A; }
+    .jr-h-green, .jr-hl-green { background-color: #BBF7D0; }
+    .jr-h-blue, .jr-hl-blue { background-color: #BFDBFE; }
+    .jr-h-pink, .jr-hl-pink { background-color: #FBCFE8; }
+    .jr-h-purple, .jr-hl-purple { background-color: #E9D5FF; }
+    .jr-hl-none { background: linear-gradient(to top right, transparent 45%, #EF4444 45%, #EF4444 55%, transparent 55%), #FFFFFF; }
+    html.dark .jr-doc [class*="jr-h-"], html.dark .jr-doc [style*="background-color"] { color: #0F172A; }
+    .jr-swatch-ink { background-color: #0F172A; }
+    .jr-swatch-gray { background-color: #64748B; }
+    .jr-swatch-red { background-color: #DC2626; }
+    .jr-swatch-orange { background-color: #EA580C; }
+    .jr-swatch-green { background-color: #16A34A; }
+    .jr-swatch-blue { background-color: #2563EB; }
+    .jr-swatch-purple { background-color: #9333EA; }
+    html.dark .jr-swatch-ink { background-color: #E2E8F0; }
+    /* Herramienta activa. */
+    .jr-editor .jr-mode-btn[aria-pressed="true"] { background-color: #0F172A; color: #FFFFFF; }
+    html.dark .jr-editor .jr-mode-btn[aria-pressed="true"] { background-color: #E2E8F0; color: #0F172A; }
+    /* Capa de dibujo: solo recibe el puntero en modo lápiz / rotulador / goma. */
+    .jr-ink { position: absolute; left: 0; top: 0; width: 100%; height: auto; pointer-events: none; }
+    .jr-editor:not([data-mode="type"]) .jr-ink { pointer-events: auto; touch-action: none; cursor: crosshair; }
+    .jr-editor[data-mode="eraser"] .jr-ink { cursor: cell; }
+    .jr-ink path { stroke-linecap: round; stroke-linejoin: round; }
+    .jr-ink-pen { stroke-width: 3; }
+    .jr-ink-marker { stroke-width: 22; stroke-opacity: 0.45; }
+    .jr-ink-pen-ink { stroke: #0F172A; }
+    .jr-ink-pen-gray { stroke: #64748B; }
+    .jr-ink-pen-red { stroke: #DC2626; }
+    .jr-ink-pen-orange { stroke: #EA580C; }
+    .jr-ink-pen-green { stroke: #16A34A; }
+    .jr-ink-pen-blue { stroke: #2563EB; }
+    .jr-ink-pen-purple { stroke: #9333EA; }
+    html.dark .jr-ink-pen-ink { stroke: #E2E8F0; }
+    html.dark .jr-ink-pen-gray { stroke: #94A3B8; }
+    html.dark .jr-ink-pen-red { stroke: #F87171; }
+    html.dark .jr-ink-pen-orange { stroke: #FB923C; }
+    html.dark .jr-ink-pen-green { stroke: #4ADE80; }
+    html.dark .jr-ink-pen-blue { stroke: #60A5FA; }
+    html.dark .jr-ink-pen-purple { stroke: #C084FC; }
+    .jr-ink-marker-yellow { stroke: #FACC15; }
+    .jr-ink-marker-green { stroke: #4ADE80; }
+    .jr-ink-marker-blue { stroke: #60A5FA; }
+    .jr-ink-marker-pink { stroke: #F472B6; }
+    .jr-ink-marker-purple { stroke: #C084FC; }
   </style>
 </head>
 <body class="bg-[#F8FAFC] text-slate-900 min-h-screen flex flex-col">
@@ -16743,6 +16821,20 @@
   const MAX_INLINE_THUMBS = 14;
   const MS_PER_DAY = 86400000;
 
+  // v1.6 — texto enriquecido (doc) y dibujo a mano (ink). Nunca se guarda HTML: el doc es una
+  // estructura de bloques con marcas de una lista cerrada y la UI escapa todo al pintarlo.
+  const TEXT_COLORS = Object.freeze(['gray', 'red', 'orange', 'green', 'blue', 'purple']);
+  const HIGHLIGHT_COLORS = Object.freeze(['yellow', 'green', 'blue', 'pink', 'purple']);
+  const PEN_COLORS = Object.freeze(['ink'].concat(TEXT_COLORS));
+  const DOC_BLOCK_TYPES = Object.freeze(['p', 'h1', 'h2', 'ul', 'ol', 'todo', 'hr']);
+  const MAX_DOC_BLOCKS = 1000;
+  const MAX_LIST_ITEMS = 300;
+  const MAX_RUNS_PER_LINE = 300;
+  const INK_WIDTH = 1000;
+  const INK_MAX_Y = 6000;
+  const MAX_INK_STROKES = 500;
+  const MAX_INK_POINTS = 8000;
+
   function isPlainObject(val) {
     return val !== null && typeof val === 'object' && !Array.isArray(val);
   }
@@ -16887,6 +16979,122 @@
     return cover;
   }
 
+  // budget = { left: caracteres restantes }; recorta el texto cuando se agota.
+  function sanitizeRuns(rawRuns, budget) {
+    if (!Array.isArray(rawRuns)) return [];
+    const out = [];
+    for (let i = 0; i < rawRuns.length && out.length < MAX_RUNS_PER_LINE && budget.left > 0; i++) {
+      const r = rawRuns[i];
+      if (!isPlainObject(r) || typeof r.x !== 'string') continue;
+      const x = r.x.replace(/\r\n?/g, '\n').slice(0, budget.left);
+      if (!x) continue;
+      budget.left -= x.length;
+      const run = { x: x };
+      if (r.b === true) run.b = true;
+      if (r.i === true) run.i = true;
+      if (r.u === true) run.u = true;
+      if (r.s === true) run.s = true;
+      if (TEXT_COLORS.indexOf(r.c) !== -1) run.c = r.c;
+      if (HIGHLIGHT_COLORS.indexOf(r.h) !== -1) run.h = r.h;
+      const prev = out[out.length - 1];
+      if (prev && prev.b === run.b && prev.i === run.i && prev.u === run.u && prev.s === run.s && prev.c === run.c && prev.h === run.h) {
+        prev.x += run.x;
+      } else {
+        out.push(run);
+      }
+    }
+    return out;
+  }
+
+  function sanitizeDoc(raw) {
+    if (!isPlainObject(raw) || !Array.isArray(raw.blocks)) return null;
+    const budget = { left: MAX_TEXT_LEN };
+    const blocks = [];
+    for (let i = 0; i < raw.blocks.length && blocks.length < MAX_DOC_BLOCKS; i++) {
+      const b = raw.blocks[i];
+      if (!isPlainObject(b) || DOC_BLOCK_TYPES.indexOf(b.t) === -1) continue;
+      if (b.t === 'hr') {
+        blocks.push({ t: 'hr' });
+      } else if (b.t === 'p' || b.t === 'h1' || b.t === 'h2') {
+        blocks.push({ t: b.t, r: sanitizeRuns(b.r, budget) });
+      } else {
+        const rawItems = Array.isArray(b.items) ? b.items.slice(0, MAX_LIST_ITEMS) : [];
+        const items = [];
+        for (let k = 0; k < rawItems.length; k++) {
+          if (b.t === 'todo') {
+            const it = rawItems[k];
+            if (!isPlainObject(it)) continue;
+            items.push({ d: it.d === true, r: sanitizeRuns(it.r, budget) });
+          } else {
+            items.push(sanitizeRuns(rawItems[k], budget));
+          }
+        }
+        if (items.length) blocks.push({ t: b.t, items: items });
+      }
+    }
+    return blocks.length ? { v: 1, blocks: blocks } : null;
+  }
+
+  function runsToText(runs) {
+    let s = '';
+    for (let i = 0; i < runs.length; i++) s += runs[i].x;
+    return s;
+  }
+
+  function docToPlainText(doc) {
+    if (!doc || !Array.isArray(doc.blocks)) return '';
+    const lines = [];
+    for (let i = 0; i < doc.blocks.length; i++) {
+      const b = doc.blocks[i];
+      if (b.t === 'hr') {
+        lines.push('———');
+      } else if (b.t === 'ul' || b.t === 'ol') {
+        for (let k = 0; k < b.items.length; k++) {
+          lines.push((b.t === 'ul' ? '• ' : (k + 1) + '. ') + runsToText(b.items[k]));
+        }
+      } else if (b.t === 'todo') {
+        for (let k = 0; k < b.items.length; k++) {
+          lines.push((b.items[k].d ? '[x] ' : '[ ] ') + runsToText(b.items[k].r));
+        }
+      } else {
+        lines.push(runsToText(b.r));
+      }
+    }
+    return lines.join('\n').trim().slice(0, MAX_TEXT_LEN);
+  }
+
+  // Entradas antiguas (solo texto): un párrafo por línea.
+  function docFromPlainText(text) {
+    const lines = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').split('\n') : [];
+    const blocks = [];
+    for (let i = 0; i < lines.length; i++) {
+      blocks.push({ t: 'p', r: lines[i] ? [{ x: lines[i] }] : [] });
+    }
+    return sanitizeDoc({ blocks: blocks });
+  }
+
+  function sanitizeInk(raw) {
+    if (!isPlainObject(raw) || !Array.isArray(raw.strokes)) return null;
+    const strokes = [];
+    let pointsLeft = MAX_INK_POINTS;
+    for (let i = 0; i < raw.strokes.length && strokes.length < MAX_INK_STROKES && pointsLeft > 0; i++) {
+      const s = raw.strokes[i];
+      if (!isPlainObject(s) || !Array.isArray(s.p) || (s.k !== 'pen' && s.k !== 'marker')) continue;
+      const palette = s.k === 'pen' ? PEN_COLORS : HIGHLIGHT_COLORS;
+      const pts = [];
+      for (let k = 0; k + 1 < s.p.length && pts.length / 2 < pointsLeft; k += 2) {
+        const x = Number(s.p[k]);
+        const y = Number(s.p[k + 1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        pts.push(Math.min(INK_WIDTH, Math.max(0, Math.round(x))), Math.min(INK_MAX_Y, Math.max(0, Math.round(y))));
+      }
+      if (pts.length < 2) continue;
+      pointsLeft -= pts.length / 2;
+      strokes.push({ k: s.k, c: palette.indexOf(s.c) !== -1 ? s.c : palette[0], p: pts });
+    }
+    return strokes.length ? { v: 1, strokes: strokes } : null;
+  }
+
   function sanitizeEntry(rawEntry, fallbackDate) {
     if (!isPlainObject(rawEntry)) return null;
     const rawDate = (typeof rawEntry.date === 'string' && rawEntry.date.trim())
@@ -16897,12 +17105,14 @@
     const title = typeof rawEntry.title === 'string'
       ? rawEntry.title.trim().slice(0, MAX_TITLE_LEN)
       : '';
-    const text = typeof rawEntry.text === 'string'
-      ? rawEntry.text.replace(/\r\n?/g, '\n').trim().slice(0, MAX_TEXT_LEN)
-      : '';
+    const doc = sanitizeDoc(rawEntry.doc);
+    const text = doc
+      ? docToPlainText(doc)
+      : (typeof rawEntry.text === 'string' ? rawEntry.text.replace(/\r\n?/g, '\n').trim().slice(0, MAX_TEXT_LEN) : '');
     const cover = sanitizeCover(rawEntry.cover, rawDate);
+    const ink = sanitizeInk(rawEntry.ink);
 
-    if (!title && !text && !cover) {
+    if (!title && !text && !cover && !ink) {
       return null;
     }
 
@@ -16920,6 +17130,8 @@
       date: rawDate,
       title: title,
       text: text,
+      doc: doc,
+      ink: ink,
       rating: rating,
       cover: cover,
       createdAt: createdAt,
@@ -17003,6 +17215,8 @@
         date: e.date,
         title: e.title,
         text: e.text,
+        doc: e.doc || null,
+        ink: e.ink || null,
         rating: e.rating,
         cover: e.cover ? Object.assign({}, e.cover) : null,
         createdAt: e.createdAt,
@@ -17036,13 +17250,15 @@
     const title = typeof input.title === 'string'
       ? input.title.trim().slice(0, MAX_TITLE_LEN)
       : '';
-    const text = typeof input.text === 'string'
-      ? input.text.replace(/\r\n?/g, '\n').trim().slice(0, MAX_TEXT_LEN)
-      : '';
+    const doc = sanitizeDoc(input.doc);
+    const text = doc
+      ? docToPlainText(doc)
+      : (typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim().slice(0, MAX_TEXT_LEN) : '');
     const cover = sanitizeCover(input.cover, date);
+    const ink = sanitizeInk(input.ink);
 
-    if (!title && !text && !cover) {
-      throw new Error('Escribe un título, un texto o añade una imagen de cabecera antes de guardar.');
+    if (!title && !text && !cover && !ink) {
+      throw new Error('Escribe un título o un texto, dibuja o añade una imagen antes de guardar.');
     }
 
     const rating = sanitizeRating(input.rating);
@@ -17066,6 +17282,8 @@
       date: date,
       title: title,
       text: text,
+      doc: doc,
+      ink: ink,
       rating: rating,
       cover: cover,
       createdAt: createdAt,
@@ -17250,7 +17468,8 @@
         date: iso,
         inMonth: inMonth,
         hasEntry: hasEntry,
-        rating: hasEntry ? base.entries[iso].rating : null
+        rating: hasEntry ? base.entries[iso].rating : null,
+        cover: hasEntry ? base.entries[iso].cover : null
       });
       if (currentWeek.length === 7) {
         weeks.push(currentWeek);
@@ -17271,6 +17490,15 @@
     getStats: getStats,
     getMonthGrid: getMonthGrid,
     sanitizeRating: sanitizeRating,
+    sanitizeDoc: sanitizeDoc,
+    sanitizeInk: sanitizeInk,
+    docToPlainText: docToPlainText,
+    docFromPlainText: docFromPlainText,
+    TEXT_COLORS: TEXT_COLORS,
+    HIGHLIGHT_COLORS: HIGHLIGHT_COLORS,
+    PEN_COLORS: PEN_COLORS,
+    INK_WIDTH: INK_WIDTH,
+    INK_MAX_Y: INK_MAX_Y,
     RATING_MIN: 0,
     RATING_MAX: 10,
     RATING_STEP: 0.1,
@@ -25291,6 +25519,7 @@
         modal: null
       };
     }
+    activeJui = ctx.ui.journal; // los listeners de dibujo leen el modal activo desde aquí
     return ctx.ui.journal;
   }
 
@@ -25352,6 +25581,352 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // v1.6 — Editor tipo cuaderno: texto enriquecido (doc) + dibujo a mano (ink).
+  // El doc nunca se guarda como HTML: el DOM editable se serializa a bloques con
+  // marcas de una lista cerrada (Journal.sanitizeDoc) y se vuelve a pintar escapado.
+  // ---------------------------------------------------------------------------
+  var TEXT_COLOR_HEX = { ink: '#0f172a', gray: '#64748b', red: '#dc2626', orange: '#ea580c', green: '#16a34a', blue: '#2563eb', purple: '#9333ea' };
+  var HIGHLIGHT_HEX = { yellow: '#fef08a', green: '#bbf7d0', blue: '#bfdbfe', pink: '#fbcfe8', purple: '#e9d5ff' };
+  var COLOR_LABELS = { ink: 'Tinta', gray: 'Gris', red: 'Rojo', orange: 'Naranja', green: 'Verde', blue: 'Azul', purple: 'Morado', yellow: 'Amarillo', pink: 'Rosa', none: 'Sin resaltado' };
+  var MODES = ['type', 'pen', 'marker', 'eraser'];
+  var INK_W = 1000;
+  var INK_H = 6000;
+  var PEN_WIDTH = 3;
+  var MARKER_WIDTH = 22;
+  var ERASER_RADIUS = 14;
+  var MIN_POINT_DIST = 3;
+  var MAX_INK_UNDO = 50;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  var INLINE_SKIP = { SCRIPT: 1, STYLE: 1, TEMPLATE: 1, NOSCRIPT: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, SVG: 1, IMG: 1, PICTURE: 1, VIDEO: 1, AUDIO: 1, CANVAS: 1, INPUT: 1, BUTTON: 1, SELECT: 1, TEXTAREA: 1, HEAD: 1, META: 1, LINK: 1 };
+  var BLOCK_TAGS = { P: 1, DIV: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, HR: 1, BLOCKQUOTE: 1, PRE: 1, SECTION: 1, ARTICLE: 1, HEADER: 1, FOOTER: 1, ASIDE: 1, NAV: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, DL: 1, DT: 1, DD: 1, FIGURE: 1, MAIN: 1 };
+
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function nodeTag(n) {
+    return (n && n.nodeType === 1) ? String(n.nodeName || '').toUpperCase() : '';
+  }
+
+  function nodeAttr(n, name) {
+    return (n && typeof n.getAttribute === 'function') ? String(n.getAttribute(name) || '') : '';
+  }
+
+  function childList(n) {
+    return (n && n.childNodes) ? Array.prototype.slice.call(n.childNodes) : [];
+  }
+
+  function cssColorToHex(value) {
+    var v = String(value || '').trim().toLowerCase();
+    var m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(v);
+    if (m) return '#' + m[1] + m[1] + m[2] + m[2] + m[3] + m[3];
+    if (/^#[0-9a-f]{6}$/.test(v)) return v;
+    m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(v);
+    if (m) {
+      if (m[4] !== undefined && Number(m[4]) === 0) return 'transparent';
+      return '#' + [m[1], m[2], m[3]].map(function (c) {
+        var h = Math.min(255, Number(c)).toString(16);
+        return h.length < 2 ? '0' + h : h;
+      }).join('');
+    }
+    return v;
+  }
+
+  function keyForHex(hex, table) {
+    for (var k in table) {
+      if (hasOwn(table, k) && table[k] === hex) return k;
+    }
+    return '';
+  }
+
+  // Marcas que aporta un elemento inline (etiquetas de execCommand, clases propias o estilos pegados).
+  function applyMarks(el, base) {
+    var m = { b: base.b, i: base.i, u: base.u, s: base.s, c: base.c, h: base.h };
+    var t = nodeTag(el);
+    if (t === 'B' || t === 'STRONG') m.b = true;
+    if (t === 'I' || t === 'EM') m.i = true;
+    if (t === 'U' || t === 'INS') m.u = true;
+    if (t === 'S' || t === 'STRIKE' || t === 'DEL') m.s = true;
+    if (t === 'MARK') m.h = 'yellow';
+
+    var st = el.style || null;
+    var colors = [];
+    if (t === 'FONT') colors.push(nodeAttr(el, 'color'));
+    if (st && st.color) colors.push(st.color);
+    for (var k = 0; k < colors.length; k++) {
+      var hex = cssColorToHex(colors[k]);
+      if (hex === TEXT_COLOR_HEX.ink) {
+        m.c = undefined;
+      } else {
+        var ck = keyForHex(hex, TEXT_COLOR_HEX);
+        if (ck) m.c = ck;
+      }
+    }
+    if (st && st.backgroundColor) {
+      var bh = cssColorToHex(st.backgroundColor);
+      if (bh === 'transparent') {
+        m.h = undefined;
+      } else {
+        var hk = keyForHex(bh, HIGHLIGHT_HEX);
+        if (hk) m.h = hk;
+      }
+    }
+    if (st) {
+      var fw = String(st.fontWeight || '');
+      if (fw === 'bold' || fw === 'bolder' || Number(fw) >= 600) m.b = true;
+      else if (fw === 'normal' || fw === '400') m.b = undefined;
+      if (st.fontStyle === 'italic') m.i = true;
+      else if (st.fontStyle === 'normal') m.i = undefined;
+      var td = String(st.textDecorationLine || st.textDecoration || '');
+      if (td.indexOf('underline') !== -1) m.u = true;
+      if (td.indexOf('line-through') !== -1) m.s = true;
+    }
+
+    var cls = nodeAttr(el, 'class');
+    var cm = /(?:^|\s)jr-c-([a-z]+)(?:\s|$)/.exec(cls);
+    if (cm && hasOwn(TEXT_COLOR_HEX, cm[1]) && cm[1] !== 'ink') m.c = cm[1];
+    var hm = /(?:^|\s)jr-h-([a-z]+)(?:\s|$)/.exec(cls);
+    if (hm && hasOwn(HIGHLIGHT_HEX, hm[1])) m.h = hm[1];
+    return m;
+  }
+
+  function pushText(runs, text, marks) {
+    if (!text) return;
+    var run = { x: text };
+    if (marks.b) run.b = true;
+    if (marks.i) run.i = true;
+    if (marks.u) run.u = true;
+    if (marks.s) run.s = true;
+    if (marks.c) run.c = marks.c;
+    if (marks.h) run.h = marks.h;
+    runs.push(run);
+  }
+
+  function endsWithNewline(runs) {
+    var last = runs[runs.length - 1];
+    return Boolean(last && /\n$/.test(last.x));
+  }
+
+  function collectInline(node, marks, runs, skipLists) {
+    var kids = childList(node);
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i];
+      if (ch.nodeType === 3) {
+        pushText(runs, String(ch.nodeValue || '').replace(/ /g, ' '), marks);
+        continue;
+      }
+      if (ch.nodeType !== 1) continue;
+      var t = nodeTag(ch);
+      if (INLINE_SKIP[t]) continue;
+      if (t === 'BR') {
+        pushText(runs, '\n', marks);
+        continue;
+      }
+      if (skipLists && (t === 'UL' || t === 'OL')) continue;
+      var isBlock = BLOCK_TAGS[t] === 1;
+      if (isBlock && runs.length && !endsWithNewline(runs)) pushText(runs, '\n', marks);
+      collectInline(ch, applyMarks(ch, marks), runs, skipLists);
+      if (isBlock && runs.length && !endsWithNewline(runs)) pushText(runs, '\n', marks);
+    }
+  }
+
+  // El navegador deja un <br> de relleno al final de cada bloque: se descarta uno.
+  function cleanRuns(runs) {
+    var out = runs.slice();
+    var last = out[out.length - 1];
+    if (last && /\n$/.test(last.x)) {
+      var trimmed = last.x.slice(0, -1);
+      if (trimmed) {
+        out[out.length - 1] = Object.assign({}, last, { x: trimmed });
+      } else {
+        out.pop();
+      }
+    }
+    return out;
+  }
+
+  function inlineRuns(el, skipLists) {
+    var runs = [];
+    collectInline(el, applyMarks(el, {}), runs, skipLists);
+    return cleanRuns(runs);
+  }
+
+  function hasBlockChild(el) {
+    var kids = childList(el);
+    for (var i = 0; i < kids.length; i++) {
+      if (BLOCK_TAGS[nodeTag(kids[i])] === 1) return true;
+    }
+    return false;
+  }
+
+  function serializeList(el, blocks) {
+    var isTodo = nodeAttr(el, 'data-todo') === '1';
+    var type = isTodo ? 'todo' : (nodeTag(el) === 'OL' ? 'ol' : 'ul');
+    var items = [];
+    function addItems(listEl) {
+      var kids = childList(listEl);
+      for (var i = 0; i < kids.length; i++) {
+        var ch = kids[i];
+        var t = nodeTag(ch);
+        if (ch.nodeType === 3) {
+          var loose = String(ch.nodeValue || '').replace(/ /g, ' ');
+          if (!loose.trim()) continue;
+          items.push(isTodo ? { d: false, r: [{ x: loose }] } : [{ x: loose }]);
+          continue;
+        }
+        if (t === 'UL' || t === 'OL') {
+          addItems(ch);
+          continue;
+        }
+        if (!t || INLINE_SKIP[t]) continue;
+        var r = inlineRuns(ch, true);
+        items.push(isTodo ? { d: nodeAttr(ch, 'data-done') === '1', r: r } : r);
+        var grand = childList(ch);
+        for (var g = 0; g < grand.length; g++) {
+          var gt = nodeTag(grand[g]);
+          if (gt === 'UL' || gt === 'OL') addItems(grand[g]);
+        }
+      }
+    }
+    addItems(el);
+    if (items.length) blocks.push({ t: type, items: items });
+  }
+
+  function walkBlocks(node, blocks) {
+    var pending = null;
+    function flush() {
+      if (pending) {
+        blocks.push({ t: 'p', r: cleanRuns(pending) });
+        pending = null;
+      }
+    }
+    var kids = childList(node);
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i];
+      var t = nodeTag(ch);
+      if (ch.nodeType === 3 || (ch.nodeType === 1 && !BLOCK_TAGS[t] && t !== 'BR' && !INLINE_SKIP[t])) {
+        pending = pending || [];
+        if (ch.nodeType === 3) {
+          pushText(pending, String(ch.nodeValue || '').replace(/ /g, ' '), {});
+        } else {
+          collectInline(ch, applyMarks(ch, {}), pending, false);
+        }
+        continue;
+      }
+      if (t === 'BR') {
+        if (pending) {
+          blocks.push({ t: 'p', r: pending });
+          pending = null;
+        } else {
+          blocks.push({ t: 'p', r: [] });
+        }
+        continue;
+      }
+      if (ch.nodeType !== 1 || INLINE_SKIP[t]) continue;
+      flush();
+      if (t === 'H1') {
+        blocks.push({ t: 'h1', r: inlineRuns(ch, false) });
+      } else if (t === 'H2' || t === 'H3' || t === 'H4' || t === 'H5' || t === 'H6') {
+        blocks.push({ t: 'h2', r: inlineRuns(ch, false) });
+      } else if (t === 'UL' || t === 'OL') {
+        serializeList(ch, blocks);
+      } else if (t === 'HR') {
+        blocks.push({ t: 'hr' });
+      } else if (hasBlockChild(ch)) {
+        walkBlocks(ch, blocks);
+      } else {
+        blocks.push({ t: 'p', r: inlineRuns(ch, false) });
+      }
+    }
+    flush();
+  }
+
+  // DOM editable -> doc saneado (o null si está vacío). Solo usa nodeType/nodeName/childNodes/
+  // getAttribute/style, así que funciona con el DOM real y con nodos simulados en los tests.
+  function serializeEditorDom(rootNode, JournalMod) {
+    var J = JournalMod || DefaultJournal || resolveGlobalNamespace().Journal || null;
+    if (!rootNode || !J || typeof J.sanitizeDoc !== 'function') return null;
+    var blocks = [];
+    walkBlocks(rootNode, blocks);
+    // Quita párrafos vacíos sobrantes al final.
+    while (blocks.length && blocks[blocks.length - 1].t === 'p' && !blocks[blocks.length - 1].r.length) {
+      blocks.pop();
+    }
+    return J.sanitizeDoc({ blocks: blocks });
+  }
+
+  function runsToHtml(runs, esc) {
+    var out = '';
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i];
+      var h = esc(r.x).replace(/\n/g, '<br>');
+      if (r.b) h = '<b>' + h + '</b>';
+      if (r.i) h = '<i>' + h + '</i>';
+      if (r.u) h = '<u>' + h + '</u>';
+      if (r.s) h = '<s>' + h + '</s>';
+      var cls = (r.c ? 'jr-c-' + r.c : '') + (r.h ? (r.c ? ' ' : '') + 'jr-h-' + r.h : '');
+      if (cls) h = '<span class="' + esc(cls) + '">' + h + '</span>';
+      out += h;
+    }
+    return out || '<br>';
+  }
+
+  function docToHtml(doc, escFn) {
+    var esc = typeof escFn === 'function' ? escFn : fallbackEscapeHtml;
+    if (!doc || !Array.isArray(doc.blocks)) return '';
+    var html = '';
+    for (var i = 0; i < doc.blocks.length; i++) {
+      var b = doc.blocks[i];
+      var k;
+      if (b.t === 'hr') {
+        html += '<hr>';
+      } else if (b.t === 'ul' || b.t === 'ol') {
+        html += '<' + b.t + '>';
+        for (k = 0; k < b.items.length; k++) html += '<li>' + runsToHtml(b.items[k], esc) + '</li>';
+        html += '</' + b.t + '>';
+      } else if (b.t === 'todo') {
+        html += '<ul data-todo="1">';
+        for (k = 0; k < b.items.length; k++) {
+          html += '<li data-done="' + (b.items[k].d ? '1' : '0') + '">' + runsToHtml(b.items[k].r, esc) + '</li>';
+        }
+        html += '</ul>';
+      } else if (b.t === 'h1' || b.t === 'h2' || b.t === 'p') {
+        html += '<' + b.t + '>' + runsToHtml(b.r, esc) + '</' + b.t + '>';
+      }
+    }
+    return html;
+  }
+
+  function isDocBlank(doc, Journal) {
+    if (!doc || !Array.isArray(doc.blocks)) return true;
+    for (var i = 0; i < doc.blocks.length; i++) {
+      if (doc.blocks[i].t !== 'p') return false;
+    }
+    return !(Journal && typeof Journal.docToPlainText === 'function' ? Journal.docToPlainText(doc) : '');
+  }
+
+  function inkPathD(p) {
+    var d = 'M' + p[0] + ' ' + p[1];
+    if (p.length === 2) d += ' L' + p[0] + ' ' + p[1];
+    for (var k = 2; k + 1 < p.length; k += 2) d += ' L' + p[k] + ' ' + p[k + 1];
+    return d;
+  }
+
+  function inkStrokeHtml(s) {
+    return '<path class="jr-ink-' + s.k + ' jr-ink-' + s.k + '-' + s.c + '" fill="none" d="' + inkPathD(s.p) + '"></path>';
+  }
+
+  function cloneStrokes(strokes) {
+    return (Array.isArray(strokes) ? strokes : []).map(function (s) {
+      return { k: s.k, c: s.c, p: s.p.slice() };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pestaña: KPIs + calendario (miniatura de la foto o punto verde).
+  // ---------------------------------------------------------------------------
   function renderKpiStrip(stats, esc) {
     return (
       '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">' +
@@ -25379,7 +25954,16 @@
     );
   }
 
-  function renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc) {
+  function resolveCoverThumb(cover, photoUrls) {
+    if (!cover || typeof cover !== 'object') return '';
+    // La miniatura ligera primero; la imagen completa del almacén local como respaldo.
+    return resolveFirstSafeImageUrl([
+      typeof cover.thumbDataUrl === 'string' ? cover.thumbDataUrl : '',
+      cover.id && typeof photoUrls[cover.id] === 'string' ? photoUrls[cover.id] : ''
+    ]);
+  }
+
+  function renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, photoUrls) {
     var weeks = Journal.getMonthGrid(viewMonth, journalState);
     var monthLabel = formatMonthLabelES(viewMonth);
 
@@ -25395,33 +25979,35 @@
         var cell = week[di];
         var dayNum = String(Number(cell.date.slice(8, 10)));
         var isToday = cell.date === todayIso;
-        var baseCls = 'relative flex flex-col items-center justify-center h-10 sm:h-11 rounded-xl text-xs sm:text-sm font-semibold transition-colors border ';
-        if (cell.hasEntry && cell.inMonth) {
-          baseCls += 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 shadow-xs';
-        } else if (cell.hasEntry && !cell.inMonth) {
-          baseCls += 'bg-indigo-100 text-indigo-700 border-indigo-200 hover:bg-indigo-200';
+        var photoUrl = cell.hasEntry ? resolveCoverThumb(cell.cover, photoUrls) : '';
+
+        var cls = 'relative aspect-square rounded-lg sm:rounded-xl overflow-hidden border text-xs sm:text-sm font-semibold transition-colors ';
+        if (photoUrl) {
+          cls += 'border-transparent bg-slate-200 hover:opacity-90';
         } else if (cell.inMonth) {
-          baseCls += 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:border-indigo-200';
+          cls += 'flex flex-col items-center justify-center bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-indigo-300';
         } else {
-          baseCls += 'bg-slate-50/70 text-slate-400 border-transparent hover:bg-slate-100';
+          cls += 'flex flex-col items-center justify-center bg-slate-50 text-slate-400 border-transparent hover:bg-slate-100';
         }
-        if (isToday) {
-          baseCls += ' ring-2 ring-indigo-400 ring-offset-1';
+        if (!cell.inMonth) cls += ' opacity-50';
+        if (isToday) cls += ' ring-2 ring-indigo-500 ring-offset-1';
+
+        var inner;
+        if (photoUrl) {
+          inner = (
+            '<img data-testid="journal-calendar-photo" src="' + esc(photoUrl) + '" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover" />' +
+            '<span class="absolute top-0.5 left-0.5 sm:top-1 sm:left-1 min-w-[1.25rem] px-1 rounded-md bg-slate-900/60 text-white text-[10px] sm:text-xs font-bold leading-5 text-center">' + esc(dayNum) + '</span>'
+          );
+        } else {
+          inner = '<span>' + esc(dayNum) + '</span>' + (cell.hasEntry
+            ? '<span data-testid="journal-calendar-dot" class="w-2 h-2 sm:w-2.5 sm:h-2.5 mt-1 rounded-full bg-emerald-500" aria-hidden="true"></span>'
+            : '');
         }
 
-        var cellRating = cell.hasEntry ? normalizeRating(cell.rating) : null;
-        var dotHtml = cellRating !== null
-          ? '<span data-testid="journal-calendar-rating" class="text-[9px] leading-none mt-0.5 font-bold tabular-nums opacity-90" aria-hidden="true">' + esc(formatRating(cellRating)) + '</span>'
-          : (cell.hasEntry
-            ? '<span class="w-1.5 h-1.5 rounded-full mt-0.5 ' + (cell.inMonth ? 'bg-white' : 'bg-indigo-500') + '" aria-hidden="true"></span>'
-            : '<span class="w-1.5 h-1.5 mt-0.5" aria-hidden="true"></span>');
-
-        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (cellRating !== null ? ' (con entrada, nota ' + formatRating(cellRating) + ')' : ' (con entrada)') : ' (sin entrada)');
-
+        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (photoUrl ? ' (con entrada y foto)' : ' (con entrada)') : ' (sin entrada)');
         cellsHtml += (
-          '<button type="button" data-action="journal-open" data-date="' + esc(cell.date) + '" data-has-entry="' + (cell.hasEntry ? 'true' : 'false') + '" aria-label="' + esc(ariaLabel) + '" class="' + baseCls + '">' +
-            '<span>' + esc(dayNum) + '</span>' +
-            dotHtml +
+          '<button type="button" data-action="journal-open" data-date="' + esc(cell.date) + '" data-has-entry="' + (cell.hasEntry ? 'true' : 'false') + '" aria-label="' + esc(ariaLabel) + '" class="' + cls + '">' +
+            inner +
           '</button>'
         );
       }
@@ -25437,93 +26023,15 @@
             '<button type="button" data-testid="btn-journal-month-next" data-action="journal-month-next" aria-label="Mes siguiente" class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors">Siguiente →</button>' +
           '</div>' +
         '</div>' +
-        '<div class="grid grid-cols-7 gap-1.5">' +
+        '<div class="grid grid-cols-7 gap-1 sm:gap-2 max-w-3xl mx-auto">' +
           headerRow +
           cellsHtml +
         '</div>' +
+        '<p class="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs text-slate-500">' +
+          '<span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>' +
+          '<span>Día con entrada · si tiene foto, se muestra en miniatura</span>' +
+        '</p>' +
       '</div>'
-    );
-  }
-
-  function renderEntryCard(entry, deps) {
-    var esc = deps.Fmt.escapeHtml;
-    var photoUrls = deps.photoUrls;
-    var confirmDeleteDate = deps.journalUi.confirmDeleteDate || null;
-    var isConfirmingDelete = Boolean(confirmDeleteDate && confirmDeleteDate === entry.date);
-
-    var coverHtml = '';
-    if (entry.cover && typeof entry.cover === 'object') {
-      var safeUrl = resolveFirstSafeImageUrl([
-        entry.cover.id && typeof photoUrls[entry.cover.id] === 'string' ? photoUrls[entry.cover.id] : '',
-        typeof entry.cover.thumbDataUrl === 'string' ? entry.cover.thumbDataUrl : ''
-      ]);
-      if (safeUrl) {
-        var altText = entry.title || entry.cover.name || 'Imagen de cabecera';
-        coverHtml = (
-          '<div class="w-full max-h-72 overflow-hidden bg-slate-100 border-b border-slate-100">' +
-            '<img data-testid="journal-card-cover" src="' + esc(safeUrl) + '" alt="' + esc(altText) + '" loading="lazy" class="w-full h-52 sm:h-64 object-cover" />' +
-          '</div>'
-        );
-      }
-    }
-
-    var entryRating = normalizeRating(entry.rating);
-    var ratingBadgeHtml = '';
-    if (entryRating !== null) {
-      var tier = getRatingTier(entryRating);
-      ratingBadgeHtml = (
-        '<span data-testid="journal-card-rating" title="Nota del día: ' + esc(tier.label) + '" class="inline-flex items-baseline gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border tabular-nums ' + tier.badgeClass + '">' +
-          '<span class="font-extrabold">' + esc(formatRating(entryRating)) + '</span>' +
-          '<span class="opacity-75">/ 10</span>' +
-        '</span>'
-      );
-    }
-
-    var actionsHtml = isConfirmingDelete
-      ? ''
-      : (
-        '<div class="flex items-center gap-1.5 shrink-0">' +
-          '<button type="button" data-testid="btn-journal-edit" data-action="journal-edit" data-date="' + esc(entry.date) + '" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors">Editar</button>' +
-          '<button type="button" data-testid="btn-journal-delete" data-action="journal-request-delete" data-date="' + esc(entry.date) + '" class="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors">Borrar</button>' +
-        '</div>'
-      );
-
-    var confirmBarHtml = isConfirmingDelete
-      ? (
-        '<div data-testid="journal-delete-confirm" class="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2">' +
-          '<span class="text-xs sm:text-sm font-semibold text-rose-800">¿Borrar esta entrada del diario?</span>' +
-          '<div class="flex items-center gap-1.5">' +
-            '<button type="button" data-testid="btn-journal-cancel-delete" data-action="journal-cancel-delete" class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors">Cancelar</button>' +
-            '<button type="button" data-testid="btn-journal-confirm-delete" data-action="journal-confirm-delete" data-date="' + esc(entry.date) + '" class="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors">Confirmar borrado</button>' +
-          '</div>' +
-        '</div>'
-      )
-      : '';
-
-    var titleHtml = entry.title
-      ? '<h4 class="text-base sm:text-lg font-extrabold text-slate-900 leading-snug break-words">' + esc(entry.title) + '</h4>'
-      : '';
-
-    var textHtml = entry.text
-      ? '<p class="text-sm text-slate-700 leading-relaxed break-words">' + esc(entry.text).replace(/\n/g, '<br>') + '</p>'
-      : '';
-
-    return (
-      '<article data-testid="journal-entry-card" data-date="' + esc(entry.date) + '" class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">' +
-        coverHtml +
-        '<div class="p-4 sm:p-5 space-y-3">' +
-          '<div class="flex flex-wrap items-start justify-between gap-3">' +
-            '<div class="flex flex-wrap items-center gap-2 min-w-0">' +
-              '<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold border border-slate-200">' + esc(upperFirst(formatLongDateES(entry.date))) + '</span>' +
-              ratingBadgeHtml +
-            '</div>' +
-            actionsHtml +
-          '</div>' +
-          confirmBarHtml +
-          titleHtml +
-          textHtml +
-        '</div>' +
-      '</article>'
     );
   }
 
@@ -25544,39 +26052,6 @@
     var viewMonth = journalState.viewMonth || todayIso.slice(0, 7);
     var hasTodayEntry = Boolean(Journal.getEntry(journalState, todayIso));
     var stats = Journal.getStats(journalState, todayIso);
-    var searchVal = typeof resolved.journalUi.search === 'string' ? resolved.journalUi.search : '';
-    var entries = Journal.listEntries(journalState, { search: searchVal });
-
-    var listHtml = '';
-    if (entries.length === 0) {
-      if (searchVal.trim()) {
-        listHtml = (
-          '<div data-testid="journal-empty-state" class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 sm:p-10 text-center space-y-2">' +
-            '<p class="text-base font-bold text-slate-800">No hay entradas que coincidan con «' + esc(searchVal.trim()) + '».</p>' +
-            '<p class="text-xs sm:text-sm text-slate-500">Prueba con otras palabras clave o limpia el buscador para ver todo tu diario.</p>' +
-            '<div class="pt-2">' +
-              '<button type="button" data-action="journal-clear-search" class="px-4 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors">Limpiar búsqueda</button>' +
-            '</div>' +
-          '</div>'
-        );
-      } else {
-        listHtml = (
-          '<div data-testid="journal-empty-state" class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 sm:p-10 text-center space-y-2">' +
-            '<p class="text-base font-bold text-slate-800">Tu diario todavía está vacío.</p>' +
-            '<p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">Escribe una entrada al día con tus reflexiones, una nota del día y una foto de cabecera para construir tu hábito diario.</p>' +
-            '<div class="pt-2">' +
-              '<button type="button" data-action="journal-new" class="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">Escribir mi primera entrada</button>' +
-            '</div>' +
-          '</div>'
-        );
-      }
-    } else {
-      var cards = [];
-      for (var i = 0; i < entries.length; i++) {
-        cards.push(renderEntryCard(entries[i], resolved));
-      }
-      listHtml = '<div class="space-y-4">' + cards.join('') + '</div>';
-    }
 
     return (
       '<section class="space-y-5 animate-fade-in" aria-label="Diario personal">' +
@@ -25584,7 +26059,9 @@
           '<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">' +
             '<div class="min-w-0">' +
               '<h2 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Diario</h2>' +
-              '<p class="text-xs sm:text-sm text-slate-500 mt-1">Una entrada por día con título, texto, nota del día e imagen de cabecera.</p>' +
+              '<p class="text-xs sm:text-sm text-slate-500 mt-1">' + (stats.total === 0
+                ? 'Tu diario está vacío: toca un día del calendario o «Escribir hoy» para crear tu primera página.'
+                : 'Toca un día del calendario para escribir o releer su página.') + '</p>' +
             '</div>' +
             '<div class="flex items-center gap-2 shrink-0">' +
               '<button type="button" data-testid="btn-journal-new" data-action="journal-new" class="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">' +
@@ -25594,13 +26071,108 @@
           '</div>' +
         '</div>' +
         renderKpiStrip(stats, esc) +
-        renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc) +
-        '<div class="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-xs">' +
-          '<label for="journal-search-input" class="sr-only">Buscar en el diario</label>' +
-          '<input id="journal-search-input" type="search" data-testid="journal-search-input" data-action="journal-search" value="' + esc(searchVal) + '" placeholder="Buscar entradas por título o texto..." class="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
-        '</div>' +
-        listHtml +
+        renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, resolved.photoUrls) +
       '</section>'
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Editor (modal a pantalla casi completa).
+  // ---------------------------------------------------------------------------
+  function icon(paths) {
+    var out = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">';
+    for (var i = 0; i < paths.length; i++) out += '<path d="' + paths[i] + '"></path>';
+    return out + '</svg>';
+  }
+
+  var ICONS = {
+    type: icon(['M4 7V4h16v3', 'M9 20h6', 'M12 4v16']),
+    pen: icon(['M16.9 4.5l1.7-1.7a1.9 1.9 0 0 1 2.6 2.6L6.8 19.8a4.5 4.5 0 0 1-1.9 1.1l-2.7.8.8-2.7a4.5 4.5 0 0 1 1.1-1.9z']),
+    marker: icon(['m9 11-6 6v3h9l3-3', 'm22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4']),
+    eraser: icon(['m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21', 'M22 21H7', 'm5 11 9 9']),
+    ul: icon(['M8 6h13', 'M8 12h13', 'M8 18h13', 'M3 6h.01', 'M3 12h.01', 'M3 18h.01']),
+    ol: icon(['M10 6h11', 'M10 12h11', 'M10 18h11', 'M4 6h1v4', 'M4 10h2', 'M6 18H4c0-1 2-2 2-3s-1-1.5-2-1']),
+    todo: icon(['m3 17 2 2 4-4', 'm3 7 2 2 4-4', 'M13 6h8', 'M13 12h8', 'M13 18h8']),
+    hr: icon(['M3 12h18']),
+    marker2: icon(['m9 11-6 6v3h9l3-3', 'm22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4']),
+    clear: icon(['M4 7V4h16v3', 'M5 20h6', 'M13 4 8 20', 'm15 15 5 5', 'm20 15-5 5']),
+    image: icon(['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 7a2 2 0 1 1 0 4 2 2 0 0 1 0-4z', 'm21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21']),
+    undo: icon(['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11']),
+    redo: icon(['m15 14 5-5-5-5', 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13']),
+    trash: icon(['M3 6h18', 'M8 6V4h8v2', 'm19 6-1 14H6L5 6']),
+    close: icon(['M6 18 18 6', 'M6 6l12 12'])
+  };
+
+  var TOOL_BTN_CLS = 'jr-tool w-8 h-8 inline-flex items-center justify-center rounded-lg text-sm text-slate-700 hover:bg-slate-100 transition-colors shrink-0';
+
+  function modeButton(mode, label, current) {
+    return '<button type="button" data-jr-keep="1" data-action="journal-mode" data-mode="' + mode + '" aria-pressed="' + (mode === current ? 'true' : 'false') + '" class="jr-mode-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors">' + ICONS[mode] + '<span>' + label + '</span></button>';
+  }
+
+  function fmtButton(cmd, content, label) {
+    return '<button type="button" data-jr-keep="1" data-action="journal-fmt" data-cmd="' + cmd + '" title="' + label + '" aria-label="' + label + '" class="' + TOOL_BTN_CLS + '">' + content + '</button>';
+  }
+
+  var TOOL_SEP = '<span class="w-px h-5 bg-slate-200 mx-1 shrink-0" aria-hidden="true"></span>';
+
+  function paletteSwatches(kind, keys) {
+    var out = '';
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      var swatchCls = kind === 'color' ? 'jr-swatch-' + key : (key === 'none' ? 'jr-hl-none' : 'jr-hl-' + key);
+      out += '<button type="button" data-jr-keep="1" data-action="journal-color" data-kind="' + kind + '" data-color="' + key + '" title="' + COLOR_LABELS[key] + '" aria-label="' + COLOR_LABELS[key] + '" class="w-6 h-6 rounded-full border border-slate-300 shrink-0 ' + swatchCls + '"></button>';
+    }
+    return out;
+  }
+
+  function renderToolbar(mode, penColor, markerColor) {
+    return (
+      '<div data-testid="journal-toolbar" class="bg-white rounded-2xl border border-slate-200 shadow-xs p-2 sm:p-2.5 space-y-2">' +
+        '<div class="flex flex-wrap items-center gap-1" role="group" aria-label="Herramienta">' +
+          modeButton('type', 'Texto', mode) +
+          modeButton('pen', 'Lápiz', mode) +
+          modeButton('marker', 'Rotulador', mode) +
+          modeButton('eraser', 'Goma', mode) +
+        '</div>' +
+        '<div class="flex flex-wrap items-center gap-0.5" role="toolbar" aria-label="Formato">' +
+          fmtButton('h1', '<span class="font-bold text-xs">H1</span>', 'Título grande') +
+          fmtButton('h2', '<span class="font-bold text-xs">H2</span>', 'Subtítulo') +
+          fmtButton('p', '<span class="font-semibold text-xs">Aa</span>', 'Texto normal') +
+          TOOL_SEP +
+          fmtButton('bold', '<span class="font-extrabold">B</span>', 'Negrita') +
+          fmtButton('italic', '<span class="italic font-serif">I</span>', 'Cursiva') +
+          fmtButton('underline', '<span class="underline">U</span>', 'Subrayado') +
+          fmtButton('strikeThrough', '<span class="line-through">S</span>', 'Tachado') +
+          TOOL_SEP +
+          fmtButton('insertUnorderedList', ICONS.ul, 'Lista con viñetas') +
+          fmtButton('insertOrderedList', ICONS.ol, 'Lista numerada') +
+          fmtButton('todo', ICONS.todo, 'Lista de tareas') +
+          fmtButton('insertHorizontalRule', ICONS.hr, 'Separador') +
+          TOOL_SEP +
+          '<div class="relative">' +
+            '<button type="button" data-jr-keep="1" data-action="journal-palette" data-palette="color" title="Color del texto y del lápiz" aria-label="Color del texto y del lápiz" class="' + TOOL_BTN_CLS + '">' +
+              '<span class="flex flex-col items-center leading-none"><span class="text-sm font-bold">A</span><span id="journal-color-bar" class="block w-4 h-1 rounded-full mt-0.5 jr-swatch-' + penColor + '"></span></span>' +
+            '</button>' +
+            '<div id="journal-pop-color" class="hidden absolute z-20 top-full left-0 mt-1 p-2 bg-white border border-slate-200 rounded-xl shadow-lg flex gap-1.5">' +
+              paletteSwatches('color', ['ink', 'gray', 'red', 'orange', 'green', 'blue', 'purple']) +
+            '</div>' +
+          '</div>' +
+          '<div class="relative">' +
+            '<button type="button" data-jr-keep="1" data-action="journal-palette" data-palette="highlight" title="Resaltado y rotulador" aria-label="Resaltado y rotulador" class="' + TOOL_BTN_CLS + '">' +
+              '<span class="flex flex-col items-center leading-none">' + ICONS.marker2 + '<span id="journal-highlight-bar" class="block w-4 h-1 rounded-full mt-0.5 jr-hl-' + markerColor + '"></span></span>' +
+            '</button>' +
+            '<div id="journal-pop-highlight" class="hidden absolute z-20 top-full left-0 mt-1 p-2 bg-white border border-slate-200 rounded-xl shadow-lg flex gap-1.5">' +
+              paletteSwatches('highlight', ['yellow', 'green', 'blue', 'pink', 'purple', 'none']) +
+            '</div>' +
+          '</div>' +
+          fmtButton('removeFormat', ICONS.clear, 'Quitar formato') +
+          TOOL_SEP +
+          '<label for="journal-cover-input" data-jr-keep="1" title="Foto del día" aria-label="Añadir foto del día" class="' + TOOL_BTN_CLS + ' cursor-pointer">' + ICONS.image + '</label>' +
+          '<span class="flex-1"></span>' +
+          '<button type="button" data-jr-keep="1" data-action="journal-undo" title="Deshacer" aria-label="Deshacer" class="' + TOOL_BTN_CLS + '">' + ICONS.undo + '</button>' +
+          '<button type="button" data-jr-keep="1" data-action="journal-redo" title="Rehacer" aria-label="Rehacer" class="' + TOOL_BTN_CLS + '">' + ICONS.redo + '</button>' +
+        '</div>' +
+      '</div>'
     );
   }
 
@@ -25608,10 +26180,24 @@
     if (!modalState || !modalState.open) return '';
     var resolved = resolveDeps(deps);
     var esc = resolved.Fmt.escapeHtml;
+    var Journal = resolved.Journal;
     var photoUrls = resolved.photoUrls;
     var isEditing = Boolean(modalState.originalDate);
     var modalRating = normalizeRating(modalState.rating);
     var sliderValue = modalRating === null ? 5 : modalRating;
+    var mode = MODES.indexOf(modalState.mode) !== -1 ? modalState.mode : 'type';
+    var penColor = hasOwn(TEXT_COLOR_HEX, modalState.penColor) ? modalState.penColor : 'ink';
+    var markerColor = hasOwn(HIGHLIGHT_HEX, modalState.markerColor) ? modalState.markerColor : 'yellow';
+
+    var doc = (Journal && typeof Journal.sanitizeDoc === 'function') ? Journal.sanitizeDoc(modalState.doc) : null;
+    if (!doc && modalState.text && Journal && typeof Journal.docFromPlainText === 'function') {
+      doc = Journal.docFromPlainText(modalState.text);
+    }
+    var docHtml = isDocBlank(doc, Journal) ? '' : docToHtml(doc, esc);
+    var ink = (Journal && typeof Journal.sanitizeInk === 'function')
+      ? Journal.sanitizeInk({ strokes: modalState.inkStrokes || [] })
+      : null;
+    var inkHtml = ink ? ink.strokes.map(inkStrokeHtml).join('') : '';
 
     var activeCover = modalState.pendingCover
       ? modalState.pendingCover
@@ -25639,83 +26225,427 @@
     if (activeCover) {
       var coverName = typeof activeCover.name === 'string' ? activeCover.name : '';
       var imgBlock = previewUrl
-        ? '<img data-testid="journal-cover-preview" src="' + esc(previewUrl) + '" alt="' + esc(coverName || 'Vista previa de portada') + '" class="w-full h-44 object-cover rounded-xl border border-slate-200 bg-slate-100" />'
-        : '<div class="w-full h-24 rounded-xl border border-dashed border-slate-300 bg-slate-100 flex items-center justify-center text-xs text-slate-500">Imagen adjunta</div>';
-
+        ? '<img data-testid="journal-cover-preview" src="' + esc(previewUrl) + '" alt="' + esc(coverName || 'Foto del día') + '" class="w-full h-40 object-cover rounded-xl border border-slate-200 bg-slate-100" />'
+        : '<div class="w-full h-20 rounded-xl border border-dashed border-slate-300 bg-slate-100 flex items-center justify-center text-xs text-slate-500">Imagen adjunta</div>';
       coverPreviewHtml = (
         '<div class="space-y-2">' +
           imgBlock +
           '<div class="flex items-center justify-between gap-2">' +
-            '<span class="text-xs text-slate-500 truncate">' + esc(coverName || 'Imagen de cabecera') + '</span>' +
-            '<button type="button" data-testid="btn-journal-cover-remove" data-action="journal-cover-remove" class="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors shrink-0">Quitar imagen</button>' +
+            '<span class="text-xs text-slate-500 truncate">' + esc(coverName || 'Foto del día') + '</span>' +
+            '<button type="button" data-testid="btn-journal-cover-remove" data-action="journal-cover-remove" class="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors shrink-0">Quitar</button>' +
           '</div>' +
         '</div>'
       );
     }
 
+    var deleteHtml = '';
+    if (isEditing) {
+      deleteHtml = modalState.confirmDelete
+        ? (
+          '<div data-testid="journal-delete-confirm" class="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2">' +
+            '<p class="text-xs font-semibold text-rose-800">¿Borrar esta página del diario?</p>' +
+            '<div class="flex items-center gap-1.5">' +
+              '<button type="button" data-testid="btn-journal-cancel-delete" data-action="journal-cancel-delete" class="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors">Cancelar</button>' +
+              '<button type="button" data-testid="btn-journal-confirm-delete" data-action="journal-confirm-delete" data-date="' + esc(modalState.originalDate) + '" class="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors">Borrar</button>' +
+            '</div>' +
+          '</div>'
+        )
+        : '<button type="button" data-testid="btn-journal-delete" data-action="journal-request-delete" data-date="' + esc(modalState.originalDate) + '" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors">' + ICONS.trash + '<span>Borrar página</span></button>';
+    }
+
+    var aside = (
+      '<aside class="order-last lg:order-first lg:w-72 shrink-0 lg:overflow-y-auto">' +
+        '<div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-4">' +
+          '<label for="journal-date-input" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Fecha</span>' +
+            '<input id="journal-date-input" type="date" data-testid="journal-date-input" data-action="journal-field" data-field="date" value="' + esc(modalState.date || '') + '" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>' +
+
+          '<div data-testid="journal-rating-field" class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">' +
+            '<div class="flex items-center justify-between gap-2 mb-1.5">' +
+              '<label for="journal-rating-input" class="text-xs font-bold text-slate-700">Nota del día</label>' +
+              '<div class="flex items-center gap-2">' +
+                '<output id="journal-rating-value" for="journal-rating-input" data-testid="journal-rating-value" class="text-sm font-extrabold tabular-nums ' + (modalRating === null ? 'text-slate-400' : 'text-indigo-700') + '">' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' / 10') + '</output>' +
+                '<button type="button" id="journal-rating-clear" data-testid="btn-journal-rating-clear" data-action="journal-rating-clear" class="' + (modalRating === null ? 'hidden ' : '') + 'px-2 py-0.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-md">Quitar</button>' +
+              '</div>' +
+            '</div>' +
+            '<input id="journal-rating-input" type="range" min="0" max="10" step="0.1" value="' + esc(String(sliderValue)) + '" data-testid="journal-rating-input" data-action="journal-field" data-field="rating" aria-valuetext="' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' de 10') + '" class="w-full accent-indigo-600 cursor-pointer ' + (modalRating === null ? 'opacity-50' : '') + '" />' +
+            '<div class="flex justify-between text-[10px] font-semibold text-slate-400 tabular-nums mt-0.5" aria-hidden="true"><span>0</span><span>5</span><span>10</span></div>' +
+          '</div>' +
+
+          '<div class="space-y-2">' +
+            '<p class="text-xs font-bold text-slate-700">Foto del día <span class="font-normal text-slate-400">· se ve en el calendario</span></p>' +
+            processingHtml +
+            coverPreviewHtml +
+            '<label for="journal-cover-input" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors cursor-pointer">' + ICONS.image + '<span>' + (activeCover ? 'Cambiar foto' : 'Añadir foto') + '</span></label>' +
+            '<input id="journal-cover-input" type="file" accept="image/*,.heic,.heif" data-testid="journal-cover-input" data-action="journal-cover-input" class="sr-only" />' +
+          '</div>' +
+
+          deleteHtml +
+        '</div>' +
+      '</aside>'
+    );
+
+    var paper = (
+      '<div class="lg:flex-1 lg:min-h-0 lg:overflow-y-auto rounded-2xl">' +
+        '<div class="jr-paper relative bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">' +
+          '<div class="relative px-5 sm:px-12 pt-8 pb-24 min-h-[60vh]">' +
+            '<input id="journal-title-input" type="text" maxlength="120" data-testid="journal-title-input" data-action="journal-field" data-field="title" value="' + esc(modalState.title || '') + '" placeholder="Sin título" aria-label="Título" class="jr-title block w-full bg-transparent border-0 p-0 text-slate-900 placeholder-slate-300 focus:outline-none focus:ring-0" />' +
+            '<div id="journal-doc-input" data-testid="journal-doc-input" class="jr-doc text-slate-800" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texto de la página" spellcheck="true" data-action="journal-field" data-field="doc" data-placeholder="Empieza a escribir…">' + docHtml + '</div>' +
+          '</div>' +
+          '<svg id="journal-ink" data-jr-ink="1" data-testid="journal-ink" class="jr-ink" viewBox="0 0 ' + INK_W + ' ' + INK_H + '" preserveAspectRatio="xMinYMin meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' + inkHtml + '</svg>' +
+        '</div>' +
+      '</div>'
+    );
+
     return (
-      '<div data-testid="journal-modal" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title" data-modal-backdrop="journal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs overflow-y-auto">' +
-        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl max-w-2xl w-full p-5 sm:p-6 my-auto animate-fade-in max-h-[90vh] overflow-y-auto">' +
-          '<div class="flex items-start justify-between gap-3 mb-4">' +
-            '<div>' +
-              '<h3 id="journal-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">' + (isEditing ? 'Editar entrada del diario' : 'Nueva entrada del diario') + '</h3>' +
-              '<p class="text-xs text-slate-500 mt-0.5">Guarda una entrada por día con título, texto, nota del día y portada opcional.</p>' +
+      '<div data-testid="journal-modal" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title" class="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 backdrop-blur-xs sm:p-4">' +
+        '<div id="journal-editor" data-mode="' + mode + '" class="jr-editor bg-slate-100 sm:rounded-3xl shadow-xl w-full max-w-6xl flex flex-col min-h-0 overflow-hidden animate-fade-in">' +
+          '<div class="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-slate-200 bg-white/70">' +
+            '<div class="min-w-0">' +
+              '<h3 id="journal-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900 truncate">' + (isEditing ? 'Página del diario' : 'Nueva página del diario') + '</h3>' +
+              '<p class="text-xs text-slate-500 truncate">' + esc(upperFirst(formatLongDateES(modalState.date || ''))) + '</p>' +
             '</div>' +
-            '<button type="button" data-action="journal-cancel" aria-label="Cerrar" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">' +
-              '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>' +
-            '</button>' +
-          '</div>' +
-
-          '<div class="space-y-4">' +
-            '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
-              '<label for="journal-date-input" class="block">' +
-                '<span class="block text-xs font-bold text-slate-700 mb-1">Fecha</span>' +
-                '<input id="journal-date-input" type="date" data-testid="journal-date-input" data-action="journal-field" data-field="date" value="' + esc(modalState.date || '') + '" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
-              '</label>' +
-              '<label for="journal-title-input" class="block">' +
-                '<span class="block text-xs font-bold text-slate-700 mb-1">Título (opcional)</span>' +
-                '<input id="journal-title-input" type="text" maxlength="120" data-testid="journal-title-input" data-action="journal-field" data-field="title" value="' + esc(modalState.title || '') + '" placeholder="Un titular para tu día..." class="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
-              '</label>' +
-            '</div>' +
-
-            '<div data-testid="journal-rating-field" class="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">' +
-              '<div class="flex items-center justify-between gap-2 mb-1.5">' +
-                '<label for="journal-rating-input" class="text-xs font-bold text-slate-700">Nota del día (opcional)</label>' +
-                '<div class="flex items-center gap-2">' +
-                  '<output id="journal-rating-value" for="journal-rating-input" data-testid="journal-rating-value" class="text-sm font-extrabold tabular-nums ' + (modalRating === null ? 'text-slate-400' : 'text-indigo-700') + '">' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' / 10') + '</output>' +
-                  '<button type="button" id="journal-rating-clear" data-testid="btn-journal-rating-clear" data-action="journal-rating-clear" class="' + (modalRating === null ? 'hidden ' : '') + 'px-2 py-0.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-md">Quitar</button>' +
-                '</div>' +
-              '</div>' +
-              '<input id="journal-rating-input" type="range" min="0" max="10" step="0.1" value="' + esc(String(sliderValue)) + '" data-testid="journal-rating-input" data-action="journal-field" data-field="rating" aria-valuetext="' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' de 10') + '" class="w-full accent-indigo-600 cursor-pointer ' + (modalRating === null ? 'opacity-50' : '') + '" />' +
-              '<div class="flex justify-between text-[10px] font-semibold text-slate-400 tabular-nums mt-0.5" aria-hidden="true"><span>0</span><span>5</span><span>10</span></div>' +
-            '</div>' +
-
-            '<div>' +
-              '<label for="journal-text-input" class="block text-xs font-bold text-slate-700 mb-1">Entrada del día</label>' +
-              '<textarea id="journal-text-input" rows="6" maxlength="20000" data-testid="journal-text-input" data-action="journal-field" data-field="text" placeholder="¿Cómo ha ido tu día?" class="w-full px-3 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y">' + esc(modalState.text || '') + '</textarea>' +
-            '</div>' +
-
-            '<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">' +
-              '<div class="flex flex-wrap items-center justify-between gap-2">' +
-                '<label for="journal-cover-input" class="text-xs font-bold text-slate-700">Imagen de cabecera (opcional)</label>' +
-                '<input id="journal-cover-input" type="file" accept="image/*,.heic,.heif" data-testid="journal-cover-input" data-action="journal-cover-input" class="text-xs text-slate-600 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-indigo-200 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />' +
-              '</div>' +
-              processingHtml +
-              coverPreviewHtml +
-            '</div>' +
-
-            '<div data-testid="journal-modal-error" role="alert" class="' + (modalState.error ? 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700' : 'hidden') + '">' +
-              esc(modalState.error || '') +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<button type="button" data-testid="btn-journal-cancel" data-action="journal-cancel" class="px-3 sm:px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition-colors">Cancelar</button>' +
+              '<button type="button" data-testid="btn-journal-save" data-action="journal-save" class="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">Guardar</button>' +
             '</div>' +
           '</div>' +
-
-          '<div class="flex items-center justify-end gap-2 mt-5 pt-4 border-t border-slate-100">' +
-            '<button type="button" data-testid="btn-journal-cancel" data-action="journal-cancel" class="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">Cancelar</button>' +
-            '<button type="button" data-testid="btn-journal-save" data-action="journal-save" class="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">Guardar</button>' +
+          '<div class="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-3 sm:p-5 flex flex-col lg:flex-row gap-4">' +
+            aside +
+            '<div class="flex-1 min-w-0 flex flex-col gap-3 lg:min-h-0">' +
+              renderToolbar(mode, penColor, markerColor) +
+              '<div data-testid="journal-modal-error" role="alert" class="' + (modalState.error ? 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm font-semibold text-rose-700' : 'hidden') + '">' +
+                esc(modalState.error || '') +
+              '</div>' +
+              paper +
+            '</div>' +
           '</div>' +
         '</div>' +
       '</div>'
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Controlador.
+  // ---------------------------------------------------------------------------
+  function activeModal() {
+    return (activeJui && activeJui.modal && activeJui.modal.open) ? activeJui.modal : null;
+  }
+
+  function editorDoc(el) {
+    if (el && el.ownerDocument) return el.ownerDocument;
+    return (typeof document !== 'undefined') ? document : null;
+  }
+
+  // Vuelca el DOM editable al estado del modal (antes de cualquier repintado o al guardar).
+  function syncDocFromDom(doc, modal) {
+    if (!doc || !modal || typeof doc.getElementById !== 'function') return;
+    var ed = doc.getElementById('journal-doc-input');
+    if (!ed) return;
+    var Journal = resolveJournalModule(null);
+    modal.doc = serializeEditorDom(ed, Journal);
+    modal.text = (modal.doc && Journal) ? Journal.docToPlainText(modal.doc) : '';
+  }
+
+  function applyModeDom(doc, mode) {
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    var root = doc.getElementById('journal-editor');
+    if (!root) return;
+    root.setAttribute('data-mode', mode);
+    var btns = root.querySelectorAll('[data-action="journal-mode"]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-mode') === mode ? 'true' : 'false');
+    }
+  }
+
+  function closePopovers(doc) {
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    ['journal-pop-color', 'journal-pop-highlight'].forEach(function (id) {
+      var pop = doc.getElementById(id);
+      if (pop && pop.classList) pop.classList.add('hidden');
+    });
+  }
+
+  function focusEditor(doc, ed) {
+    if (doc.activeElement === ed) return;
+    var sel = typeof doc.getSelection === 'function' ? doc.getSelection() : null;
+    var inside = sel && sel.rangeCount && ed.contains(sel.anchorNode);
+    ed.focus();
+    if (!inside && sel && typeof doc.createRange === 'function') {
+      var range = doc.createRange();
+      range.selectNodeContents(ed);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
+
+  function selectionElement(doc, ed) {
+    var sel = typeof doc.getSelection === 'function' ? doc.getSelection() : null;
+    if (!sel || !sel.rangeCount) return null;
+    var n = sel.anchorNode;
+    if (n && n.nodeType === 3) n = n.parentNode;
+    return (n && ed.contains(n) && typeof n.closest === 'function') ? n : null;
+  }
+
+  function closestInEditor(doc, ed, selector) {
+    var n = selectionElement(doc, ed);
+    var hit = n ? n.closest(selector) : null;
+    return (hit && ed.contains(hit) && hit !== ed) ? hit : null;
+  }
+
+  function markTodo(list) {
+    list.setAttribute('data-todo', '1');
+    var items = list.children || [];
+    for (var i = 0; i < items.length; i++) {
+      if (!items[i].getAttribute('data-done')) items[i].setAttribute('data-done', '0');
+    }
+  }
+
+  function runFormat(doc, cmd, modal) {
+    var ed = doc.getElementById('journal-doc-input');
+    if (!ed || typeof doc.execCommand !== 'function') return;
+    if (modal.mode !== 'type') {
+      modal.mode = 'type';
+      applyModeDom(doc, 'type');
+    }
+    focusEditor(doc, ed);
+    if (cmd === 'h1' || cmd === 'h2') {
+      var heading = closestInEditor(doc, ed, 'h1,h2');
+      doc.execCommand('formatBlock', false, (heading && nodeTag(heading) === cmd.toUpperCase()) ? '<p>' : '<' + cmd + '>');
+    } else if (cmd === 'p') {
+      doc.execCommand('formatBlock', false, '<p>');
+    } else if (cmd === 'todo') {
+      var list = closestInEditor(doc, ed, 'ul,ol');
+      if (list && nodeAttr(list, 'data-todo') === '1') {
+        doc.execCommand('insertUnorderedList', false, null);
+      } else if (list && nodeTag(list) === 'UL') {
+        markTodo(list);
+      } else {
+        doc.execCommand('insertUnorderedList', false, null);
+        var created = closestInEditor(doc, ed, 'ul');
+        if (created) markTodo(created);
+      }
+    } else if (['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList', 'insertHorizontalRule', 'removeFormat'].indexOf(cmd) !== -1) {
+      doc.execCommand(cmd, false, null);
+    }
+    syncDocFromDom(doc, modal);
+  }
+
+  function applyColor(doc, modal, kind, key) {
+    if (kind === 'color' && hasOwn(TEXT_COLOR_HEX, key)) {
+      modal.penColor = key;
+      var bar = doc.getElementById('journal-color-bar');
+      if (bar) bar.className = 'block w-4 h-1 rounded-full mt-0.5 jr-swatch-' + key;
+    } else if (kind === 'highlight' && (hasOwn(HIGHLIGHT_HEX, key) || key === 'none')) {
+      if (key !== 'none') {
+        modal.markerColor = key;
+        var hbar = doc.getElementById('journal-highlight-bar');
+        if (hbar) hbar.className = 'block w-4 h-1 rounded-full mt-0.5 jr-hl-' + key;
+      }
+    } else {
+      return;
+    }
+    closePopovers(doc);
+    if (modal.mode !== 'type') return; // en modo dibujo solo cambia el color del trazo
+    var ed = doc.getElementById('journal-doc-input');
+    if (!ed || typeof doc.execCommand !== 'function') return;
+    focusEditor(doc, ed);
+    if (kind === 'color') {
+      doc.execCommand('styleWithCSS', false, false);
+      doc.execCommand('foreColor', false, TEXT_COLOR_HEX[key]);
+    } else {
+      doc.execCommand('styleWithCSS', false, true);
+      doc.execCommand('hiliteColor', false, key === 'none' ? 'transparent' : HIGHLIGHT_HEX[key]);
+      doc.execCommand('styleWithCSS', false, false);
+    }
+    syncDocFromDom(doc, modal);
+  }
+
+  function redrawInk(doc, modal) {
+    var svg = doc && typeof doc.getElementById === 'function' ? doc.getElementById('journal-ink') : null;
+    if (svg) svg.innerHTML = cloneStrokes(modal.inkStrokes).map(inkStrokeHtml).join('');
+  }
+
+  function pushInkUndo(modal) {
+    modal.inkUndo = Array.isArray(modal.inkUndo) ? modal.inkUndo : [];
+    modal.inkUndo.push(cloneStrokes(modal.inkStrokes));
+    if (modal.inkUndo.length > MAX_INK_UNDO) modal.inkUndo.shift();
+    modal.inkRedo = [];
+  }
+
+  function inkHistory(doc, modal, direction) {
+    var from = direction === 'undo' ? modal.inkUndo : modal.inkRedo;
+    if (!Array.isArray(from) || !from.length) return;
+    var to = direction === 'undo' ? 'inkRedo' : 'inkUndo';
+    modal[to] = Array.isArray(modal[to]) ? modal[to] : [];
+    modal[to].push(cloneStrokes(modal.inkStrokes));
+    modal.inkStrokes = from.pop();
+    redrawInk(doc, modal);
+  }
+
+  // --- Dibujo con puntero (listeners de documento, instalados una sola vez) ---
+  var activeJui = null;
+  var boundDocs = [];
+  var drawing = null;
+
+  function inkPoint(svg, e) {
+    var rect = svg.getBoundingClientRect();
+    var scale = rect.width > 0 ? INK_W / rect.width : 1;
+    return {
+      x: Math.min(INK_W, Math.max(0, Math.round((e.clientX - rect.left) * scale))),
+      y: Math.min(INK_H, Math.max(0, Math.round((e.clientY - rect.top) * scale)))
+    };
+  }
+
+  function distToSegment(px, py, ax, ay, bx, by) {
+    var dx = bx - ax;
+    var dy = by - ay;
+    var len2 = dx * dx + dy * dy;
+    var t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+    var cx = ax + t * dx - px;
+    var cy = ay + t * dy - py;
+    return Math.sqrt(cx * cx + cy * cy);
+  }
+
+  function strokeHit(stroke, pt) {
+    var reach = ERASER_RADIUS + (stroke.k === 'marker' ? MARKER_WIDTH : PEN_WIDTH) / 2;
+    var p = stroke.p;
+    if (p.length === 2) return distToSegment(pt.x, pt.y, p[0], p[1], p[0], p[1]) <= reach;
+    for (var k = 0; k + 3 < p.length; k += 2) {
+      if (distToSegment(pt.x, pt.y, p[k], p[k + 1], p[k + 2], p[k + 3]) <= reach) return true;
+    }
+    return false;
+  }
+
+  function eraseAt(doc, modal, pt) {
+    var removed = false;
+    for (var i = modal.inkStrokes.length - 1; i >= 0; i--) {
+      if (strokeHit(modal.inkStrokes[i], pt)) {
+        if (!drawing.undoPushed) {
+          pushInkUndo(modal);
+          drawing.undoPushed = true;
+        }
+        modal.inkStrokes.splice(i, 1);
+        removed = true;
+      }
+    }
+    if (removed) redrawInk(doc, modal);
+  }
+
+  function onPointerDown(e) {
+    var t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    var modal = activeModal();
+    if (!modal) return;
+    var doc = t.ownerDocument;
+
+    var li = t.closest('#journal-doc-input ul[data-todo="1"] > li');
+    if (li && modal.mode === 'type') {
+      var rect = li.getBoundingClientRect();
+      if (e.clientX - rect.left < 28) {
+        e.preventDefault();
+        li.setAttribute('data-done', li.getAttribute('data-done') === '1' ? '0' : '1');
+        syncDocFromDom(doc, modal);
+      }
+      return;
+    }
+
+    if (!t.closest('[data-action="journal-palette"]') && !t.closest('#journal-pop-color') && !t.closest('#journal-pop-highlight')) {
+      closePopovers(doc);
+    }
+
+    var svg = t.closest('svg[data-jr-ink]');
+    if (!svg || modal.mode === 'type') return;
+    e.preventDefault();
+    try { svg.setPointerCapture(e.pointerId); } catch (_eCap) {}
+    modal.inkStrokes = Array.isArray(modal.inkStrokes) ? modal.inkStrokes : [];
+    var pt = inkPoint(svg, e);
+
+    if (modal.mode === 'eraser') {
+      drawing = { svg: svg, eraser: true, pointerId: e.pointerId, undoPushed: false };
+      eraseAt(doc, modal, pt);
+      return;
+    }
+
+    var kind = modal.mode === 'pen' ? 'pen' : 'marker';
+    var color = kind === 'pen'
+      ? (hasOwn(TEXT_COLOR_HEX, modal.penColor) ? modal.penColor : 'ink')
+      : (hasOwn(HIGHLIGHT_HEX, modal.markerColor) ? modal.markerColor : 'yellow');
+    var path = doc.createElementNS(SVG_NS, 'path');
+    path.setAttribute('class', 'jr-ink-' + kind + ' jr-ink-' + kind + '-' + color);
+    path.setAttribute('fill', 'none');
+    svg.appendChild(path);
+    drawing = { svg: svg, path: path, pointerId: e.pointerId, stroke: { k: kind, c: color, p: [pt.x, pt.y] } };
+    path.setAttribute('d', inkPathD(drawing.stroke.p));
+  }
+
+  function onPointerMove(e) {
+    if (!drawing || e.pointerId !== drawing.pointerId) return;
+    var modal = activeModal();
+    if (!modal) {
+      drawing = null;
+      return;
+    }
+    var pt = inkPoint(drawing.svg, e);
+    if (drawing.eraser) {
+      eraseAt(drawing.svg.ownerDocument, modal, pt);
+      return;
+    }
+    var p = drawing.stroke.p;
+    var dx = pt.x - p[p.length - 2];
+    var dy = pt.y - p[p.length - 1];
+    if (dx * dx + dy * dy < MIN_POINT_DIST * MIN_POINT_DIST) return;
+    p.push(pt.x, pt.y);
+    drawing.path.setAttribute('d', inkPathD(p));
+  }
+
+  function onPointerUp(e) {
+    if (!drawing || e.pointerId !== drawing.pointerId) return;
+    var modal = activeModal();
+    if (modal && !drawing.eraser) {
+      pushInkUndo(modal);
+      modal.inkStrokes.push(drawing.stroke);
+    }
+    drawing = null;
+  }
+
+  function onPaste(e) {
+    var t = e.target;
+    var ed = (t && typeof t.closest === 'function') ? t.closest('#journal-doc-input') : null;
+    if (!ed) return;
+    // Solo texto plano: nada de HTML, imágenes ni estilos ajenos.
+    e.preventDefault();
+    var text = (e.clipboardData && typeof e.clipboardData.getData === 'function') ? e.clipboardData.getData('text/plain') : '';
+    if (text) ed.ownerDocument.execCommand('insertText', false, text);
+  }
+
+  function installDomListeners(doc) {
+    if (!doc || typeof doc.addEventListener !== 'function' || boundDocs.indexOf(doc) !== -1) return;
+    boundDocs.push(doc);
+    // Los botones de la barra no roban el foco ni la selección del texto.
+    doc.addEventListener('mousedown', function (e) {
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('[data-jr-keep]')) e.preventDefault();
+    }, true);
+    doc.addEventListener('pointerdown', onPointerDown);
+    doc.addEventListener('pointermove', onPointerMove);
+    doc.addEventListener('pointerup', onPointerUp);
+    doc.addEventListener('pointercancel', onPointerUp);
+    doc.addEventListener('paste', onPaste, true);
+    // Escape dentro de la hoja solo sale del campo: no cierra el editor ni se pierde lo escrito.
+    doc.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (e.key === 'Escape' && t && (t.id === 'journal-doc-input' || t.id === 'journal-title-input')) {
+        e.stopImmediatePropagation();
+        if (typeof t.blur === 'function') t.blur();
+      }
+    }, true);
+    doc.addEventListener('focusin', function (e) {
+      if (e.target && e.target.id === 'journal-doc-input') {
+        try { doc.execCommand('defaultParagraphSeparator', false, 'p'); } catch (_eSep) {}
+      }
+    });
   }
 
   function openModalForDate(ctx, Journal, dateStr) {
@@ -25732,13 +26662,23 @@
       date: targetDate,
       title: existing ? existing.title : '',
       text: existing ? existing.text : '',
+      doc: existing ? (existing.doc || Journal.docFromPlainText(existing.text)) : null,
+      inkStrokes: existing && existing.ink ? cloneStrokes(existing.ink.strokes) : [],
+      inkUndo: [],
+      inkRedo: [],
+      mode: 'type',
+      penColor: 'ink',
+      markerColor: 'yellow',
       rating: existing ? normalizeRating(existing.rating) : null,
       existingCover: existing && existing.cover ? Object.assign({}, existing.cover) : null,
       pendingCover: null,
       coverRemoved: false,
+      confirmDelete: false,
       processing: false,
       error: ''
     };
+
+    if (typeof document !== 'undefined') installDomListeners(document);
 
     if (typeof ctx.renderModals === 'function') {
       ctx.renderModals();
@@ -25778,6 +26718,8 @@
     }
 
     var jui = ensureJournalUi(ctx);
+    var modalOpen = Boolean(jui.modal && jui.modal.open);
+    var dom = (el && el.ownerDocument) ? el.ownerDocument : null;
 
     if (action === 'journal-new') {
       openModalForDate(ctx, Journal, getTodayIso(ctx, Journal));
@@ -25805,27 +26747,73 @@
       return true;
     }
 
-    if (action === 'journal-clear-search') {
-      jui.search = '';
-      if (typeof ctx.render === 'function') ctx.render();
+    // Acciones del editor que trabajan sobre el DOM vivo, sin repintar (conservan foco y selección).
+    if (action === 'journal-field') {
+      return true;
+    }
+    if (action === 'journal-mode') {
+      if (!modalOpen) return true;
+      var mode = getAttr(el, 'mode', 'data-mode');
+      if (MODES.indexOf(mode) === -1) return true;
+      jui.modal.mode = mode;
+      closePopovers(dom);
+      applyModeDom(dom, mode);
+      return true;
+    }
+    if (action === 'journal-fmt') {
+      if (modalOpen && dom) runFormat(dom, getAttr(el, 'cmd', 'data-cmd'), jui.modal);
+      return true;
+    }
+    if (action === 'journal-palette') {
+      if (!modalOpen || !dom) return true;
+      var which = getAttr(el, 'palette', 'data-palette') === 'highlight' ? 'highlight' : 'color';
+      var pop = dom.getElementById('journal-pop-' + which);
+      var other = dom.getElementById('journal-pop-' + (which === 'color' ? 'highlight' : 'color'));
+      if (other && other.classList) other.classList.add('hidden');
+      if (pop && pop.classList) pop.classList.toggle('hidden');
+      return true;
+    }
+    if (action === 'journal-color') {
+      if (modalOpen && dom) applyColor(dom, jui.modal, getAttr(el, 'kind', 'data-kind'), getAttr(el, 'color', 'data-color'));
+      return true;
+    }
+    if (action === 'journal-undo' || action === 'journal-redo') {
+      if (!modalOpen) return true;
+      var dir = action === 'journal-undo' ? 'undo' : 'redo';
+      if (jui.modal.mode !== 'type') {
+        inkHistory(dom, jui.modal, dir);
+      } else if (dom && typeof dom.execCommand === 'function') {
+        var ed = dom.getElementById('journal-doc-input');
+        if (ed) {
+          focusEditor(dom, ed);
+          dom.execCommand(dir, false, null);
+          syncDocFromDom(dom, jui.modal);
+        }
+      }
       return true;
     }
 
+    // A partir de aquí el modal puede repintarse: primero se vuelca lo escrito.
+    if (modalOpen) syncDocFromDom(dom, jui.modal);
+
     if (action === 'journal-request-delete') {
-      var reqDate = getAttr(el, 'date', 'data-date');
-      jui.confirmDeleteDate = reqDate || null;
-      if (typeof ctx.render === 'function') ctx.render();
+      if (modalOpen) {
+        jui.modal.confirmDelete = true;
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      }
       return true;
     }
 
     if (action === 'journal-cancel-delete') {
-      jui.confirmDeleteDate = null;
-      if (typeof ctx.render === 'function') ctx.render();
+      if (modalOpen) {
+        jui.modal.confirmDelete = false;
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      }
       return true;
     }
 
     if (action === 'journal-confirm-delete') {
-      var delDate = getAttr(el, 'date', 'data-date') || jui.confirmDeleteDate || '';
+      var delDate = getAttr(el, 'date', 'data-date') || (modalOpen ? jui.modal.originalDate : '') || '';
       var stDel = (typeof ctx.getState === 'function' ? ctx.getState() : null) || {};
       var jsDel = Journal.sanitizeJournalState(stDel.journal);
       var existingDel = Journal.getEntry(jsDel, delDate);
@@ -25839,6 +26827,7 @@
       }
 
       jui.confirmDeleteDate = null;
+      jui.modal = null;
       if (typeof ctx.setState === 'function') {
         ctx.setState(Object.assign({}, stDel, { journal: nextJsDel }));
       }
@@ -25848,6 +26837,9 @@
       if (typeof ctx.render === 'function') {
         ctx.render();
       }
+      if (typeof ctx.renderModals === 'function') {
+        ctx.renderModals();
+      }
       if (typeof ctx.showToast === 'function') {
         ctx.showToast('Entrada eliminada');
       }
@@ -25855,7 +26847,7 @@
     }
 
     if (action === 'journal-rating-clear') {
-      if (!jui.modal || !jui.modal.open) return true;
+      if (!modalOpen) return true;
       jui.modal.rating = null;
       jui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -25863,7 +26855,7 @@
     }
 
     if (action === 'journal-cover-remove') {
-      if (!jui.modal || !jui.modal.open) return true;
+      if (!modalOpen) return true;
       jui.modal.pendingCover = null;
       jui.modal.coverRemoved = true;
       jui.modal.error = '';
@@ -25878,7 +26870,7 @@
     }
 
     if (action === 'journal-save') {
-      if (!jui.modal || !jui.modal.open) return true;
+      if (!modalOpen) return true;
       var modal = jui.modal;
       if (modal.processing) {
         modal.error = 'Espera a que termine de procesarse la imagen.';
@@ -25910,7 +26902,9 @@
           date: modal.date,
           originalDate: modal.originalDate,
           title: modal.title,
+          doc: modal.doc || (modal.text ? Journal.docFromPlainText(modal.text) : null),
           text: modal.text,
+          ink: { strokes: modal.inkStrokes || [] },
           rating: modal.rating,
           cover: nextCover
         }, getNowIso(ctx));
@@ -25974,8 +26968,18 @@
     var field = getAttr(el, 'field', 'data-field');
     var value = (el && typeof el.value === 'string') ? el.value : (el && el.value != null ? String(el.value) : '');
 
-    if (field === 'date' || field === 'title' || field === 'text') {
+    if (field === 'date' || field === 'title') {
       jui.modal[field] = value;
+      jui.modal.error = '';
+    } else if (field === 'text') {
+      // Compatibilidad: texto plano -> doc de párrafos.
+      var Journal = resolveJournalModule(ctx);
+      jui.modal.text = value;
+      jui.modal.doc = Journal ? Journal.docFromPlainText(value) : null;
+      jui.modal.error = '';
+    } else if (field === 'doc') {
+      // Sin re-render: el DOM editable es la fuente; aquí solo se vuelca al estado.
+      syncDocFromDom(el && el.ownerDocument, jui.modal);
       jui.modal.error = '';
     } else if (field === 'rating') {
       // Sin re-render (conserva el foco y el arrastre): se actualiza la etiqueta en el DOM.
@@ -25992,15 +26996,6 @@
 
     if (action === 'journal-field') {
       return applyModalFieldValue(el, ctx);
-    }
-
-    if (action === 'journal-search' || el.id === 'journal-search-input') {
-      var jui = ensureJournalUi(ctx);
-      jui.search = typeof el.value === 'string' ? el.value : '';
-      if (typeof ctx.render === 'function') {
-        ctx.render();
-      }
-      return true;
     }
 
     return false;
@@ -26022,6 +27017,7 @@
 
       var Journal = resolveJournalModule(ctx);
       var modalRef = jui.modal;
+      syncDocFromDom(el.ownerDocument, modalRef);
       modalRef.processing = true;
       modalRef.error = '';
       if (typeof ctx.renderModals === 'function') {
@@ -26096,7 +27092,9 @@
     renderJournalModal: renderJournalModal,
     handleAction: handleAction,
     handleInput: handleInput,
-    handleChange: handleChange
+    handleChange: handleChange,
+    serializeEditorDom: serializeEditorDom,
+    docToHtml: docToHtml
   };
 });
 
