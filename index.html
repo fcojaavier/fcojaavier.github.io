@@ -8,6 +8,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <meta name="color-scheme" content="light" />
+  <script>
+    // Tema antes del primer pintado (evita el destello claro). La lógica completa está en src/ui/theme.js.
+    (function () {
+      try {
+        var saved = localStorage.getItem('eipcs_theme');
+        var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    })();
+  </script>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -43,6 +54,13 @@
     }
     .hidden {
       display: none;
+    }
+    html.dark {
+      color-scheme: dark;
+    }
+    html.dark body {
+      background-color: #0A0F1C;
+      color: #E2E8F0;
     }
     svg {
       max-width: 100%;
@@ -89,6 +107,23 @@
 
         <div class="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
+            id="btn-theme-toggle"
+            data-testid="btn-theme-toggle"
+            type="button"
+            aria-pressed="false"
+            aria-label="Cambiar a modo oscuro"
+            title="Modo oscuro"
+            class="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl transition-colors shrink-0"
+          >
+            <svg data-theme-icon="moon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+            </svg>
+            <svg data-theme-icon="sun" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+            </svg>
+          </button>
+
+          <button
             id="btn-account-menu"
             data-testid="btn-account-menu"
             data-action="open-account-modal"
@@ -107,18 +142,20 @@
             data-testid="btn-header-goals"
             data-action="open-goals-modal"
             type="button"
+            aria-label="Objetivos"
             class="inline-flex items-center gap-1 px-2 sm:px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors shrink-0"
             title="Personalizar objetivos diarios"
           >
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
             </svg>
-            <span>Objetivos</span>
+            <span class="hidden sm:inline">Objetivos</span>
           </button>
 
           <button
             id="btn-open-reset"
             type="button"
+            aria-label="Reiniciar progreso"
             class="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 rounded-xl transition-colors shrink-0"
             title="Reiniciar progreso semanal"
           >
@@ -126,7 +163,6 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
             <span class="hidden sm:inline">Reiniciar progreso</span>
-            <span class="sm:hidden">Reiniciar</span>
           </button>
         </div>
       </div>
@@ -16803,13 +16839,26 @@
     return /^data:image\//i.test(trimmed);
   }
 
-  function sanitizeMood(rawMood) {
-    if (rawMood === null || rawMood === undefined || rawMood === '' || typeof rawMood === 'boolean') {
+  // Nota del día: 0..10 con precisión 0,1 (o null si no se ha valorado).
+  function sanitizeRating(rawRating) {
+    if (typeof rawRating !== 'number' && typeof rawRating !== 'string') {
       return null;
     }
+    if (typeof rawRating === 'string') {
+      const trimmed = rawRating.trim().replace(',', '.');
+      if (!trimmed) return null;
+      rawRating = trimmed;
+    }
+    const n = Number(rawRating);
+    if (!Number.isFinite(n) || n < 0 || n > 10) return null;
+    return Math.round(n * 10) / 10;
+  }
+
+  // Migración v1.4 → v1.5: el antiguo estado de ánimo (1..5) se convierte en nota (×2).
+  function ratingFromLegacyMood(rawMood) {
     const n = Number(rawMood);
-    if (!Number.isInteger(n) || n < 1 || n > 5) return null;
-    return n;
+    if (rawMood === null || rawMood === undefined || typeof rawMood === 'boolean' || rawMood === '') return null;
+    return (Number.isInteger(n) && n >= 1 && n <= 5) ? n * 2 : null;
   }
 
   function sanitizeCover(rawCover, dateStr) {
@@ -16857,7 +16906,10 @@
       return null;
     }
 
-    const mood = sanitizeMood(rawEntry.mood);
+    let rating = sanitizeRating(rawEntry.rating);
+    if (rating === null && rawEntry.rating === undefined) {
+      rating = ratingFromLegacyMood(rawEntry.mood);
+    }
     const defaultIso = rawDate + 'T00:00:00.000Z';
     const rawCreated = typeof rawEntry.createdAt === 'string' ? rawEntry.createdAt.trim() : '';
     const rawUpdated = typeof rawEntry.updatedAt === 'string' ? rawEntry.updatedAt.trim() : '';
@@ -16868,7 +16920,7 @@
       date: rawDate,
       title: title,
       text: text,
-      mood: mood,
+      rating: rating,
       cover: cover,
       createdAt: createdAt,
       updatedAt: updatedAt
@@ -16951,7 +17003,7 @@
         date: e.date,
         title: e.title,
         text: e.text,
-        mood: e.mood,
+        rating: e.rating,
         cover: e.cover ? Object.assign({}, e.cover) : null,
         createdAt: e.createdAt,
         updatedAt: e.updatedAt
@@ -16993,7 +17045,7 @@
       throw new Error('Escribe un título, un texto o añade una imagen de cabecera antes de guardar.');
     }
 
-    const mood = sanitizeMood(input.mood);
+    const rating = sanitizeRating(input.rating);
     const ts = (typeof nowIso === 'string' && nowIso.trim())
       ? nowIso.trim()
       : new Date().toISOString();
@@ -17014,7 +17066,7 @@
       date: date,
       title: title,
       text: text,
-      mood: mood,
+      rating: rating,
       cover: cover,
       createdAt: createdAt,
       updatedAt: ts
@@ -17093,11 +17145,15 @@
         total: 0,
         thisMonth: 0,
         currentStreak: 0,
-        longestStreak: 0
+        longestStreak: 0,
+        avgRatingThisMonth: null,
+        ratedThisMonth: 0
       };
     }
 
     let thisMonth = 0;
+    let ratingSum = 0;
+    let ratedThisMonth = 0;
     const dayNumbers = [];
     const daySet = new Set();
 
@@ -17105,6 +17161,11 @@
       const d = dates[i];
       if (todayMonth && d.slice(0, 7) === todayMonth) {
         thisMonth++;
+        const r = base.entries[d].rating;
+        if (typeof r === 'number') {
+          ratingSum += r;
+          ratedThisMonth++;
+        }
       }
       const num = isoToUtcDayNumber(d);
       if (!daySet.has(num)) {
@@ -17147,7 +17208,9 @@
       total: total,
       thisMonth: thisMonth,
       currentStreak: currentStreak,
-      longestStreak: longestStreak
+      longestStreak: longestStreak,
+      avgRatingThisMonth: ratedThisMonth > 0 ? Math.round((ratingSum / ratedThisMonth) * 10) / 10 : null,
+      ratedThisMonth: ratedThisMonth
     };
   }
 
@@ -17186,7 +17249,8 @@
       currentWeek.push({
         date: iso,
         inMonth: inMonth,
-        hasEntry: hasEntry
+        hasEntry: hasEntry,
+        rating: hasEntry ? base.entries[iso].rating : null
       });
       if (currentWeek.length === 7) {
         weeks.push(currentWeek);
@@ -17206,6 +17270,10 @@
     listEntries: listEntries,
     getStats: getStats,
     getMonthGrid: getMonthGrid,
+    sanitizeRating: sanitizeRating,
+    RATING_MIN: 0,
+    RATING_MAX: 10,
+    RATING_STEP: 0.1,
     toLocalIsoDate: toLocalIsoDate,
     isValidIsoDate: isValidIsoDate,
     shiftMonth: shiftMonth
@@ -17233,6 +17301,10 @@
   const MAX_NOTE_LEN = 200;
   const MAX_CAT_LABEL_LEN = 40;
   const MAX_ID_LEN = 120;
+  const MAX_POCKETS = 12;
+  const MAX_POCKET_TRANSFERS = 2000;
+  const POCKET_ID_REGEX = /^[a-z0-9_-]{1,40}$/;
+  const VALID_POCKET_MODES = new Set(['sweep', 'topup', 'accumulate']);
 
   const DEFAULT_CATEGORIES = Object.freeze([
     Object.freeze({ id: 'vivienda', label: 'Vivienda', type: 'gasto', colorSlot: 1 }),
@@ -17246,6 +17318,14 @@
     Object.freeze({ id: 'nomina', label: 'Nómina', type: 'ingreso', colorSlot: 1 }),
     Object.freeze({ id: 'extra', label: 'Ingresos extra', type: 'ingreso', colorSlot: 2 }),
     Object.freeze({ id: 'otros_ingresos', label: 'Otros ingresos', type: 'ingreso', colorSlot: null })
+  ]);
+
+  const DEFAULT_POCKETS = Object.freeze([
+    Object.freeze({ id: 'viajes', label: 'Viajes', colorSlot: 1, mode: 'topup', sweepTo: null }),
+    Object.freeze({ id: 'coche', label: 'Coche', colorSlot: 2, mode: 'topup', sweepTo: null }),
+    Object.freeze({ id: 'ahorro', label: 'Ahorro', colorSlot: 3, mode: 'accumulate', sweepTo: null }),
+    Object.freeze({ id: 'ocio', label: 'Ocio', colorSlot: 4, mode: 'topup', sweepTo: null }),
+    Object.freeze({ id: 'diario', label: 'Gastos diarios', colorSlot: 5, mode: 'sweep', sweepTo: 'ahorro' })
   ]);
 
   const DEFAULT_CATEGORY_MAP = Object.create(null);
@@ -17342,12 +17422,28 @@
     const base = normalizeText(str)
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
-      .slice(0, 40);
+      .slice(0, 34);
     return base || 'categoria';
+  }
+
+  function slugifyPocket(str) {
+    const base = normalizeText(str)
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 34);
+    return base || 'pocket';
   }
 
   function isValidAmountCents(val) {
     return typeof val === 'number' && Number.isInteger(val) && val >= 1 && val <= MAX_AMOUNT_CENTS;
+  }
+
+  function isValidNonNegCents(val) {
+    return typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= MAX_AMOUNT_CENTS;
+  }
+
+  function isValidSignedCents(val) {
+    return typeof val === 'number' && Number.isInteger(val) && val >= -MAX_AMOUNT_CENTS && val <= MAX_AMOUNT_CENTS;
   }
 
   function fallbackCategoryId(type) {
@@ -17452,12 +17548,24 @@
     return sign + String(euros) + ',' + (rem < 10 ? ('0' + rem) : String(rem));
   }
 
+  function createDefaultPocketsState() {
+    return {
+      startMonth: null,
+      list: DEFAULT_POCKETS.map(function (p) { return Object.assign({}, p); }),
+      schedule: [],
+      initialBalances: {},
+      overrides: {},
+      transfers: []
+    };
+  }
+
   function createDefaultFinanceState() {
     return {
       transactions: [],
       budgets: {},
       customCategories: [],
-      viewMonth: null
+      viewMonth: null,
+      pockets: createDefaultPocketsState()
     };
   }
 
@@ -17477,12 +17585,230 @@
     return map;
   }
 
+  function buildPocketMap(list) {
+    const map = Object.create(null);
+    if (Array.isArray(list)) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].id) {
+          map[list[i].id] = list[i];
+        }
+      }
+    }
+    return map;
+  }
+
+  function sanitizePocketsState(rawPockets) {
+    if (!isPlainObject(rawPockets)) {
+      return createDefaultPocketsState();
+    }
+
+    const startMonth = isValidYearMonth(rawPockets.startMonth) ? rawPockets.startMonth.trim() : null;
+
+    // 1. Pockets list (max 12, deterministic id pk_<slug> if missing, valid mode, valid sweepTo)
+    const list = [];
+    const seenIds = new Set();
+    if (Array.isArray(rawPockets.list)) {
+      for (let i = 0; i < rawPockets.list.length && list.length < MAX_POCKETS; i++) {
+        const rp = rawPockets.list[i];
+        if (!isPlainObject(rp)) continue;
+        const label = typeof rp.label === 'string' ? rp.label.trim().slice(0, MAX_CAT_LABEL_LEN) : '';
+        if (!label) continue;
+
+        let id = typeof rp.id === 'string' ? rp.id.trim() : '';
+        if (!id) {
+          const baseId = ('pk_' + slugifyPocket(label)).slice(0, 40);
+          id = baseId;
+          let suffix = 2;
+          while (seenIds.has(id)) {
+            const suf = '_' + suffix;
+            id = baseId.slice(0, 40 - suf.length) + suf;
+            suffix++;
+          }
+        }
+        if (!POCKET_ID_REGEX.test(id) || seenIds.has(id)) continue;
+        seenIds.add(id);
+
+        const rawSlot = Number(rp.colorSlot);
+        const colorSlot = (Number.isInteger(rawSlot) && rawSlot >= 1 && rawSlot <= 8)
+          ? rawSlot
+          : ((list.length % 8) + 1);
+
+        const mode = (typeof rp.mode === 'string' && VALID_POCKET_MODES.has(rp.mode))
+          ? rp.mode
+          : 'topup';
+
+        const rawSweepTo = typeof rp.sweepTo === 'string' ? rp.sweepTo.trim() : '';
+
+        list.push({
+          id: id,
+          label: label,
+          colorSlot: colorSlot,
+          mode: mode,
+          sweepTo: mode === 'sweep' ? (rawSweepTo || null) : null
+        });
+      }
+    } else {
+      for (let i = 0; i < DEFAULT_POCKETS.length; i++) {
+        list.push(Object.assign({}, DEFAULT_POCKETS[i]));
+      }
+    }
+
+    const pocketMap = buildPocketMap(list);
+
+    // Validate sweepTo targets: must point to existing non-sweep pocket and not self
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (p.mode === 'sweep') {
+        const target = p.sweepTo ? pocketMap[p.sweepTo] : null;
+        if (!target || target.id === p.id || target.mode === 'sweep') {
+          p.mode = 'topup';
+          p.sweepTo = null;
+        }
+      } else {
+        p.sweepTo = null;
+      }
+    }
+
+    // 2. Schedule (deduplicated by fromMonth, sorted ascending, amounts >= 0)
+    const scheduleByMonth = Object.create(null);
+    if (Array.isArray(rawPockets.schedule)) {
+      for (let i = 0; i < rawPockets.schedule.length; i++) {
+        const rs = rawPockets.schedule[i];
+        if (!isPlainObject(rs) || !isValidYearMonth(rs.fromMonth)) continue;
+        const fm = rs.fromMonth.trim();
+        const cleanAmounts = {};
+        if (isPlainObject(rs.amounts)) {
+          const keys = Object.keys(rs.amounts);
+          for (let k = 0; k < keys.length; k++) {
+            const pid = keys[k];
+            if (!pocketMap[pid]) continue;
+            const val = rs.amounts[pid];
+            if (isValidNonNegCents(val)) {
+              cleanAmounts[pid] = val;
+            }
+          }
+        }
+        scheduleByMonth[fm] = cleanAmounts;
+      }
+    }
+    const schedule = Object.keys(scheduleByMonth).sort().map(function (fm) {
+      return { fromMonth: fm, amounts: scheduleByMonth[fm] };
+    });
+
+    // 3. Initial balances (signed integer cents)
+    const initialBalances = {};
+    if (isPlainObject(rawPockets.initialBalances)) {
+      const bKeys = Object.keys(rawPockets.initialBalances);
+      for (let i = 0; i < bKeys.length; i++) {
+        const pid = bKeys[i];
+        if (!pocketMap[pid]) continue;
+        const val = rawPockets.initialBalances[pid];
+        if (isValidSignedCents(val)) {
+          initialBalances[pid] = val;
+        }
+      }
+    }
+
+    // 4. Overrides ({ 'AAAA-MM': { [pocketId]: nonNegCents } })
+    const overrides = {};
+    if (isPlainObject(rawPockets.overrides)) {
+      const mKeys = Object.keys(rawPockets.overrides);
+      for (let i = 0; i < mKeys.length; i++) {
+        const m = mKeys[i];
+        if (!isValidYearMonth(m)) continue;
+        const mTrim = m.trim();
+        const rawMap = rawPockets.overrides[m];
+        if (!isPlainObject(rawMap)) continue;
+        const cleanMap = {};
+        const pKeys = Object.keys(rawMap);
+        let hasAny = false;
+        for (let k = 0; k < pKeys.length; k++) {
+          const pid = pKeys[k];
+          if (!pocketMap[pid]) continue;
+          const val = rawMap[pid];
+          if (isValidNonNegCents(val)) {
+            cleanMap[pid] = val;
+            hasAny = true;
+          }
+        }
+        if (hasAny) {
+          overrides[mTrim] = cleanMap;
+        }
+      }
+    }
+
+    // 5. Transfers (max 2000, date valid, from !== to, both exist, amountCents > 0)
+    const transfers = [];
+    const seenTrIds = new Set();
+    if (Array.isArray(rawPockets.transfers)) {
+      for (let i = 0; i < rawPockets.transfers.length; i++) {
+        const rt = rawPockets.transfers[i];
+        if (!isPlainObject(rt)) continue;
+        const date = typeof rt.date === 'string' ? rt.date.trim() : '';
+        if (!isValidIsoDate(date)) continue;
+        const fromId = typeof rt.fromPocketId === 'string' ? rt.fromPocketId.trim() : '';
+        const toId = typeof rt.toPocketId === 'string' ? rt.toPocketId.trim() : '';
+        if (!fromId || !toId || fromId === toId || !pocketMap[fromId] || !pocketMap[toId]) continue;
+        if (!isValidAmountCents(rt.amountCents)) continue;
+
+        let id = typeof rt.id === 'string' ? rt.id.trim().slice(0, MAX_ID_LEN) : '';
+        if (!id) {
+          id = 'tr-' + date + '-' + fromId + '-' + toId + '-' + rt.amountCents + '-' + i;
+        }
+        if (seenTrIds.has(id)) continue;
+        seenTrIds.add(id);
+
+        const note = typeof rt.note === 'string' ? rt.note.trim().slice(0, MAX_NOTE_LEN) : '';
+        const defaultIso = date + 'T00:00:00.000Z';
+        const rawCreated = typeof rt.createdAt === 'string' ? rt.createdAt.trim() : '';
+        const rawUpdated = typeof rt.updatedAt === 'string' ? rt.updatedAt.trim() : '';
+        const createdAt = rawCreated || rawUpdated || defaultIso;
+        const updatedAt = rawUpdated || createdAt;
+
+        transfers.push({
+          id: id,
+          date: date,
+          fromPocketId: fromId,
+          toPocketId: toId,
+          amountCents: rt.amountCents,
+          note: note,
+          createdAt: createdAt,
+          updatedAt: updatedAt
+        });
+      }
+    }
+
+    transfers.sort(function (a, b) {
+      if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+      if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+      return 0;
+    });
+
+    const trimmedTransfers = transfers.length > MAX_POCKET_TRANSFERS
+      ? transfers.slice(0, MAX_POCKET_TRANSFERS)
+      : transfers;
+
+    return {
+      startMonth: startMonth,
+      list: list,
+      schedule: schedule,
+      initialBalances: initialBalances,
+      overrides: overrides,
+      transfers: trimmedTransfers
+    };
+  }
+
   function sanitizeFinanceState(raw) {
     if (!isPlainObject(raw)) {
       return createDefaultFinanceState();
     }
 
     const viewMonth = isValidYearMonth(raw.viewMonth) ? raw.viewMonth.trim() : null;
+
+    // 0. Pockets (sanitized first so transactions can validate pocketId against pocketMap)
+    const pockets = sanitizePocketsState(raw.pockets);
+    const pocketMap = buildPocketMap(pockets.list);
 
     // 1. Custom categories (deterministic, deduplicated, max 30, never overriding defaults)
     const customCategories = [];
@@ -17525,7 +17851,7 @@
 
     const catMap = buildCategoryMap(customCategories);
 
-    // 2. Transactions (strict integer cents, valid date, known category for type, dedup id, sorted, max 20000)
+    // 2. Transactions (strict integer cents, valid date, known category for type, valid pocketId, dedup id, sorted, max 20000)
     const transactions = [];
     const seenTxIds = new Set();
     if (Array.isArray(raw.transactions)) {
@@ -17541,6 +17867,9 @@
         const rawCatId = typeof rt.categoryId === 'string' ? rt.categoryId.trim() : '';
         const cat = catMap[rawCatId];
         const categoryId = (cat && cat.type === type) ? cat.id : fallbackCategoryId(type);
+
+        const rawPocketId = typeof rt.pocketId === 'string' ? rt.pocketId.trim() : '';
+        const pocketId = (rawPocketId && pocketMap[rawPocketId]) ? rawPocketId : null;
 
         let id = typeof rt.id === 'string' ? rt.id.trim().slice(0, MAX_ID_LEN) : '';
         if (!id) {
@@ -17566,6 +17895,7 @@
           type: type,
           amountCents: rt.amountCents,
           categoryId: categoryId,
+          pocketId: pocketId,
           note: note,
           recurring: recurring,
           recurringFrom: recurringFrom,
@@ -17604,7 +17934,8 @@
       transactions: trimmedTransactions,
       budgets: budgets,
       customCategories: customCategories,
-      viewMonth: viewMonth
+      viewMonth: viewMonth,
+      pockets: pockets
     };
   }
 
@@ -17686,7 +18017,8 @@
       transactions: base.transactions,
       budgets: base.budgets,
       customCategories: nextCustom,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
   }
 
@@ -17712,7 +18044,8 @@
       transactions: nextTransactions,
       budgets: nextBudgets,
       customCategories: nextCustom,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
   }
 
@@ -17743,6 +18076,21 @@
       throw new Error('Selecciona una categoría válida para este tipo de movimiento.');
     }
 
+    const pocketMap = buildPocketMap(base.pockets.list);
+    let pocketId = null;
+    if (input.pocketId !== undefined && input.pocketId !== null && input.pocketId !== '') {
+      if (typeof input.pocketId !== 'string') {
+        throw new Error('El pocket seleccionado no es válido.');
+      }
+      const trimmedPocket = input.pocketId.trim();
+      if (trimmedPocket) {
+        if (!pocketMap[trimmedPocket]) {
+          throw new Error('El pocket «' + trimmedPocket + '» no existe.');
+        }
+        pocketId = trimmedPocket;
+      }
+    }
+
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, MAX_NOTE_LEN) : '';
     const recurring = Boolean(input.recurring);
     const rawFrom = typeof input.recurringFrom === 'string' ? input.recurringFrom.trim().slice(0, MAX_ID_LEN) : '';
@@ -17764,6 +18112,7 @@
       type: type,
       amountCents: input.amountCents,
       categoryId: cat.id,
+      pocketId: pocketId,
       note: note,
       recurring: recurring,
       recurringFrom: recurringFrom,
@@ -17782,7 +18131,8 @@
       transactions: nextTransactions,
       budgets: base.budgets,
       customCategories: base.customCategories,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
   }
 
@@ -17797,7 +18147,8 @@
       transactions: nextTransactions,
       budgets: base.budgets,
       customCategories: base.customCategories,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
   }
 
@@ -17824,8 +18175,735 @@
       transactions: base.transactions,
       budgets: nextBudgets,
       customCategories: base.customCategories,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
+  }
+
+  // ===========================================================================
+  // Pockets API (v1.5)
+  // ===========================================================================
+
+  function clonePockets(pockets) {
+    const overridesCopy = {};
+    const oKeys = Object.keys(pockets.overrides);
+    for (let i = 0; i < oKeys.length; i++) {
+      overridesCopy[oKeys[i]] = Object.assign({}, pockets.overrides[oKeys[i]]);
+    }
+    return {
+      startMonth: pockets.startMonth,
+      list: pockets.list.map(function (p) { return Object.assign({}, p); }),
+      schedule: pockets.schedule.map(function (s) {
+        return { fromMonth: s.fromMonth, amounts: Object.assign({}, s.amounts) };
+      }),
+      initialBalances: Object.assign({}, pockets.initialBalances),
+      overrides: overridesCopy,
+      transfers: pockets.transfers.map(function (t) { return Object.assign({}, t); })
+    };
+  }
+
+  function resolveScheduleAmountsAt(pockets, month) {
+    const out = {};
+    for (let i = 0; i < pockets.list.length; i++) {
+      out[pockets.list[i].id] = 0;
+    }
+    if (!isValidYearMonth(month)) return out;
+    const m = month.trim();
+    let active = null;
+    for (let i = 0; i < pockets.schedule.length; i++) {
+      if (pockets.schedule[i].fromMonth <= m) {
+        active = pockets.schedule[i];
+      } else {
+        break;
+      }
+    }
+    if (active) {
+      for (let i = 0; i < pockets.list.length; i++) {
+        const pid = pockets.list[i].id;
+        if (Object.prototype.hasOwnProperty.call(active.amounts, pid)) {
+          out[pid] = active.amounts[pid];
+        }
+      }
+    }
+    return out;
+  }
+
+  function getPocketAmounts(fs, month) {
+    const base = sanitizeFinanceState(fs);
+    const targetMonth = isValidYearMonth(month)
+      ? month.trim()
+      : (base.viewMonth || base.pockets.startMonth || toLocalIsoDate(new Date()).slice(0, 7));
+    return resolveScheduleAmountsAt(base.pockets, targetMonth);
+  }
+
+  function upsertScheduleEntry(schedule, fromMonth, amounts) {
+    const next = schedule.map(function (s) {
+      return { fromMonth: s.fromMonth, amounts: Object.assign({}, s.amounts) };
+    });
+    const idx = next.findIndex(function (s) { return s.fromMonth === fromMonth; });
+    const entry = { fromMonth: fromMonth, amounts: Object.assign({}, amounts) };
+    if (idx !== -1) {
+      next[idx] = entry;
+    } else {
+      next.push(entry);
+    }
+    next.sort(function (a, b) {
+      return a.fromMonth < b.fromMonth ? -1 : (a.fromMonth > b.fromMonth ? 1 : 0);
+    });
+    return next;
+  }
+
+  function setupPockets(fs, config) {
+    const base = sanitizeFinanceState(fs);
+    if (!isPlainObject(config)) {
+      throw new Error('La configuración de pockets no es válida.');
+    }
+
+    const startMonth = typeof config.startMonth === 'string' ? config.startMonth.trim() : '';
+    if (!isValidYearMonth(startMonth)) {
+      throw new Error('El mes de inicio de los pockets no es válido (usa formato AAAA-MM).');
+    }
+
+    const nextPockets = clonePockets(base.pockets);
+    const pocketMap = buildPocketMap(nextPockets.list);
+
+    const cleanAmounts = {};
+    for (let i = 0; i < nextPockets.list.length; i++) {
+      cleanAmounts[nextPockets.list[i].id] = 0;
+    }
+    if (config.amounts !== undefined && config.amounts !== null) {
+      if (!isPlainObject(config.amounts)) {
+        throw new Error('Los importes mensuales de los pockets no son válidos.');
+      }
+      const aKeys = Object.keys(config.amounts);
+      for (let i = 0; i < aKeys.length; i++) {
+        const pid = aKeys[i];
+        if (!pocketMap[pid]) {
+          throw new Error('El pocket «' + pid + '» no existe.');
+        }
+        const val = config.amounts[pid];
+        if (!isValidNonNegCents(val)) {
+          throw new Error('El importe del pocket «' + pocketMap[pid].label + '» debe ser un entero mayor o igual que 0.');
+        }
+        cleanAmounts[pid] = val;
+      }
+    }
+
+    const cleanInitial = {};
+    if (config.initialBalances !== undefined && config.initialBalances !== null) {
+      if (!isPlainObject(config.initialBalances)) {
+        throw new Error('Los saldos iniciales de los pockets no son válidos.');
+      }
+      const bKeys = Object.keys(config.initialBalances);
+      for (let i = 0; i < bKeys.length; i++) {
+        const pid = bKeys[i];
+        if (!pocketMap[pid]) {
+          throw new Error('El pocket «' + pid + '» no existe.');
+        }
+        const val = config.initialBalances[pid];
+        if (!isValidSignedCents(val)) {
+          throw new Error('El saldo inicial del pocket «' + pocketMap[pid].label + '» debe ser un entero en céntimos.');
+        }
+        cleanInitial[pid] = val;
+      }
+    }
+
+    nextPockets.startMonth = startMonth;
+    nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, startMonth, cleanAmounts);
+    nextPockets.initialBalances = cleanInitial;
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function upsertPocket(fs, input, effectiveMonth) {
+    const base = sanitizeFinanceState(fs);
+    if (!isPlainObject(input)) {
+      throw new Error('Los datos del pocket no son válidos.');
+    }
+
+    const label = typeof input.label === 'string' ? input.label.trim().slice(0, MAX_CAT_LABEL_LEN) : '';
+    if (!label) {
+      throw new Error('Escribe un nombre para el pocket.');
+    }
+
+    const mode = (typeof input.mode === 'string' && VALID_POCKET_MODES.has(input.mode)) ? input.mode : null;
+    if (!mode) {
+      throw new Error('El modo del pocket debe ser «topup», «accumulate» o «sweep».');
+    }
+
+    const nextPockets = clonePockets(base.pockets);
+    const pocketMap = buildPocketMap(nextPockets.list);
+
+    const rawId = typeof input.id === 'string' ? input.id.trim() : '';
+    const existingIdx = rawId ? nextPockets.list.findIndex(function (p) { return p.id === rawId; }) : -1;
+    const isEditing = existingIdx !== -1;
+
+    let id;
+    if (isEditing) {
+      id = rawId;
+    } else {
+      if (nextPockets.list.length >= MAX_POCKETS) {
+        throw new Error('Has alcanzado el máximo de 12 pockets.');
+      }
+      if (rawId) {
+        if (!POCKET_ID_REGEX.test(rawId)) {
+          throw new Error('El identificador del pocket no es válido.');
+        }
+        if (pocketMap[rawId]) {
+          throw new Error('Ya existe un pocket con ese identificador.');
+        }
+        id = rawId;
+      } else {
+        const baseId = ('pk_' + slugifyPocket(label)).slice(0, 40);
+        id = baseId;
+        let suffix = 2;
+        while (pocketMap[id]) {
+          const suf = '_' + suffix;
+          id = baseId.slice(0, 40 - suf.length) + suf;
+          suffix++;
+        }
+      }
+    }
+
+    let colorSlot;
+    if (input.colorSlot !== undefined && input.colorSlot !== null && input.colorSlot !== '') {
+      const rawSlot = Number(input.colorSlot);
+      if (!Number.isInteger(rawSlot) || rawSlot < 1 || rawSlot > 8) {
+        throw new Error('Selecciona un color válido (1–8) para el pocket.');
+      }
+      colorSlot = rawSlot;
+    } else if (isEditing) {
+      colorSlot = nextPockets.list[existingIdx].colorSlot;
+    } else {
+      colorSlot = (nextPockets.list.length % 8) + 1;
+    }
+
+    let sweepTo = null;
+    if (mode === 'sweep') {
+      const rawTarget = typeof input.sweepTo === 'string' ? input.sweepTo.trim() : '';
+      const target = rawTarget ? pocketMap[rawTarget] : null;
+      if (!target || target.id === id || target.mode === 'sweep') {
+        throw new Error('Un pocket de traspaso debe apuntar a otro pocket existente que no sea de traspaso.');
+      }
+      // Also prevent changing an existing sweep target into a sweep pocket
+      const isTargetedByOther = nextPockets.list.some(function (p) {
+        return p.id !== id && p.sweepTo === id;
+      });
+      if (isTargetedByOther) {
+        throw new Error('Este pocket es destino de traspaso de otro pocket y no puede cambiar a modo «sweep».');
+      }
+      sweepTo = target.id;
+    }
+
+    const record = {
+      id: id,
+      label: label,
+      colorSlot: colorSlot,
+      mode: mode,
+      sweepTo: sweepTo
+    };
+
+    if (isEditing) {
+      nextPockets.list[existingIdx] = record;
+    } else {
+      nextPockets.list.push(record);
+    }
+
+    if (input.amountCents !== undefined && input.amountCents !== null) {
+      if (!isValidNonNegCents(input.amountCents)) {
+        throw new Error('El importe mensual del pocket debe ser un entero mayor o igual que 0.');
+      }
+      const effMonth = isValidYearMonth(effectiveMonth)
+        ? effectiveMonth.trim()
+        : (nextPockets.startMonth || base.viewMonth || '');
+      if (!isValidYearMonth(effMonth)) {
+        throw new Error('Indica un mes efectivo válido (AAAA-MM) para el importe del pocket.');
+      }
+      const currentAmounts = resolveScheduleAmountsAt(nextPockets, effMonth);
+      currentAmounts[id] = input.amountCents;
+      nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, effMonth, currentAmounts);
+    }
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function setPocketAmounts(fs, effectiveMonth, amountsMap) {
+    const base = sanitizeFinanceState(fs);
+    const effMonth = typeof effectiveMonth === 'string' ? effectiveMonth.trim() : '';
+    if (!isValidYearMonth(effMonth)) {
+      throw new Error('El mes efectivo no es válido (usa formato AAAA-MM).');
+    }
+    if (!isPlainObject(amountsMap)) {
+      throw new Error('Los importes de pockets no son válidos.');
+    }
+
+    const nextPockets = clonePockets(base.pockets);
+    const pocketMap = buildPocketMap(nextPockets.list);
+    const merged = resolveScheduleAmountsAt(nextPockets, effMonth);
+
+    const keys = Object.keys(amountsMap);
+    for (let i = 0; i < keys.length; i++) {
+      const pid = keys[i];
+      if (!pocketMap[pid]) {
+        throw new Error('El pocket «' + pid + '» no existe.');
+      }
+      const val = amountsMap[pid];
+      if (!isValidNonNegCents(val)) {
+        throw new Error('El importe del pocket «' + pocketMap[pid].label + '» debe ser un entero mayor o igual que 0.');
+      }
+      merged[pid] = val;
+    }
+
+    nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, effMonth, merged);
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function deletePocket(fs, id) {
+    const base = sanitizeFinanceState(fs);
+    const targetId = typeof id === 'string' ? id.trim() : '';
+    const pocketMap = buildPocketMap(base.pockets.list);
+    if (!targetId || !pocketMap[targetId]) {
+      throw new Error('El pocket indicado no existe.');
+    }
+
+    if (base.transactions.some(function (t) { return t.pocketId === targetId; })) {
+      throw new Error('No se puede borrar el pocket porque tiene movimientos asociados.');
+    }
+    if (base.pockets.transfers.some(function (tr) { return tr.fromPocketId === targetId || tr.toPocketId === targetId; })) {
+      throw new Error('No se puede borrar el pocket porque tiene transferencias asociadas.');
+    }
+    if (base.pockets.list.some(function (p) { return p.id !== targetId && p.sweepTo === targetId; })) {
+      throw new Error('No se puede borrar el pocket porque es el destino de traspaso de otro pocket.');
+    }
+
+    const nextPockets = clonePockets(base.pockets);
+    nextPockets.list = nextPockets.list.filter(function (p) { return p.id !== targetId; });
+    for (let i = 0; i < nextPockets.schedule.length; i++) {
+      delete nextPockets.schedule[i].amounts[targetId];
+    }
+    const oKeys = Object.keys(nextPockets.overrides);
+    for (let i = 0; i < oKeys.length; i++) {
+      delete nextPockets.overrides[oKeys[i]][targetId];
+      if (Object.keys(nextPockets.overrides[oKeys[i]]).length === 0) {
+        delete nextPockets.overrides[oKeys[i]];
+      }
+    }
+    delete nextPockets.initialBalances[targetId];
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function setPocketOverride(fs, monthArg, pocketId, centsOrNull) {
+    const base = sanitizeFinanceState(fs);
+    const month = typeof monthArg === 'string' ? monthArg.trim() : '';
+    if (!isValidYearMonth(month)) {
+      throw new Error('El mes del ajuste no es válido (usa formato AAAA-MM).');
+    }
+    const pid = typeof pocketId === 'string' ? pocketId.trim() : '';
+    const pocketMap = buildPocketMap(base.pockets.list);
+    if (!pid || !pocketMap[pid]) {
+      throw new Error('El pocket seleccionado no existe.');
+    }
+
+    const nextPockets = clonePockets(base.pockets);
+    if (centsOrNull === null || centsOrNull === undefined || centsOrNull === '') {
+      if (nextPockets.overrides[month]) {
+        delete nextPockets.overrides[month][pid];
+        if (Object.keys(nextPockets.overrides[month]).length === 0) {
+          delete nextPockets.overrides[month];
+        }
+      }
+    } else {
+      if (!isValidNonNegCents(centsOrNull)) {
+        throw new Error('El importe del ajuste debe ser un entero mayor o igual que 0.');
+      }
+      if (!nextPockets.overrides[month]) {
+        nextPockets.overrides[month] = {};
+      }
+      nextPockets.overrides[month][pid] = centsOrNull;
+    }
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function upsertPocketTransfer(fs, input, nowIso) {
+    const base = sanitizeFinanceState(fs);
+    if (!isPlainObject(input)) {
+      throw new Error('Los datos de la transferencia no son válidos.');
+    }
+
+    const date = typeof input.date === 'string' ? input.date.trim() : '';
+    if (!isValidIsoDate(date)) {
+      throw new Error('La fecha de la transferencia no es válida (usa formato AAAA-MM-DD).');
+    }
+
+    const pocketMap = buildPocketMap(base.pockets.list);
+    const fromId = typeof input.fromPocketId === 'string' ? input.fromPocketId.trim() : '';
+    const toId = typeof input.toPocketId === 'string' ? input.toPocketId.trim() : '';
+    if (!fromId || !pocketMap[fromId]) {
+      throw new Error('El pocket de origen no es válido.');
+    }
+    if (!toId || !pocketMap[toId]) {
+      throw new Error('El pocket de destino no es válido.');
+    }
+    if (fromId === toId) {
+      throw new Error('El pocket de origen y el de destino deben ser distintos.');
+    }
+    if (!isValidAmountCents(input.amountCents)) {
+      throw new Error('El importe de la transferencia debe ser un entero en céntimos mayor que cero.');
+    }
+
+    const note = typeof input.note === 'string' ? input.note.trim().slice(0, MAX_NOTE_LEN) : '';
+    const ts = (typeof nowIso === 'string' && nowIso.trim()) ? nowIso.trim() : new Date().toISOString();
+
+    const nextPockets = clonePockets(base.pockets);
+    const rawId = typeof input.id === 'string' ? input.id.trim().slice(0, MAX_ID_LEN) : '';
+    const existingIdx = rawId ? nextPockets.transfers.findIndex(function (t) { return t.id === rawId; }) : -1;
+    const existing = existingIdx !== -1 ? nextPockets.transfers[existingIdx] : null;
+    const id = rawId || ('tr-' + date + '-' + Math.random().toString(36).slice(2, 8));
+
+    const record = {
+      id: id,
+      date: date,
+      fromPocketId: fromId,
+      toPocketId: toId,
+      amountCents: input.amountCents,
+      note: note,
+      createdAt: existing ? existing.createdAt : ((typeof input.createdAt === 'string' && input.createdAt.trim()) ? input.createdAt.trim() : ts),
+      updatedAt: ts
+    };
+
+    if (existingIdx !== -1) {
+      nextPockets.transfers[existingIdx] = record;
+    } else {
+      nextPockets.transfers.push(record);
+    }
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function deletePocketTransfer(fs, id) {
+    const base = sanitizeFinanceState(fs);
+    const targetId = typeof id === 'string' ? id.trim() : '';
+    const nextPockets = clonePockets(base.pockets);
+    nextPockets.transfers = nextPockets.transfers.filter(function (t) { return t.id !== targetId; });
+
+    return sanitizeFinanceState({
+      transactions: base.transactions,
+      budgets: base.budgets,
+      customCategories: base.customCategories,
+      viewMonth: base.viewMonth,
+      pockets: nextPockets
+    });
+  }
+
+  function getPocketsLedger(fs, monthArg, todayIso) {
+    const base = sanitizeFinanceState(fs);
+    const today = isValidIsoDate(todayIso) ? todayIso.trim() : toLocalIsoDate(new Date());
+    const todayMonth = today ? today.slice(0, 7) : '';
+    const month = isValidYearMonth(monthArg) ? monthArg.trim() : (base.viewMonth || todayMonth);
+    const pockets = base.pockets;
+    const startMonth = pockets.startMonth;
+    const isCurrentMonth = Boolean(todayMonth && month === todayMonth);
+
+    if (!startMonth || !isValidYearMonth(month) || month < startMonth) {
+      return {
+        month: month,
+        started: false,
+        startMonth: startMonth,
+        isCurrentMonth: isCurrentMonth,
+        pockets: [],
+        totals: {
+          distributableIncomeCents: 0,
+          contributionsCents: 0,
+          unassignedCents: 0,
+          spentCents: 0,
+          unpocketedExpenseCents: 0,
+          closingCents: 0,
+          sweepCents: 0,
+          nextContributionsCents: 0
+        }
+      };
+    }
+
+    // Single-pass aggregation of transactions and transfers grouped by YYYY-MM
+    const txByMonth = Object.create(null);
+    const txs = base.transactions;
+    for (let i = 0; i < txs.length; i++) {
+      const tx = txs[i];
+      const ym = tx.date.slice(0, 7);
+      if (ym < startMonth || ym > month) continue;
+      let bucket = txByMonth[ym];
+      if (!bucket) {
+        bucket = {
+          distributableIncome: 0,
+          unpocketedExpense: 0,
+          incomeByPocket: Object.create(null),
+          spentByPocket: Object.create(null)
+        };
+        txByMonth[ym] = bucket;
+      }
+      if (tx.type === 'ingreso') {
+        if (tx.pocketId === null) {
+          bucket.distributableIncome += tx.amountCents;
+        } else {
+          bucket.incomeByPocket[tx.pocketId] = (bucket.incomeByPocket[tx.pocketId] || 0) + tx.amountCents;
+        }
+      } else {
+        if (tx.pocketId === null) {
+          bucket.unpocketedExpense += tx.amountCents;
+        } else {
+          bucket.spentByPocket[tx.pocketId] = (bucket.spentByPocket[tx.pocketId] || 0) + tx.amountCents;
+        }
+      }
+    }
+
+    const trByMonth = Object.create(null);
+    const transfers = pockets.transfers;
+    for (let i = 0; i < transfers.length; i++) {
+      const tr = transfers[i];
+      const ym = tr.date.slice(0, 7);
+      if (ym < startMonth || ym > month) continue;
+      let bucket = trByMonth[ym];
+      if (!bucket) {
+        bucket = {
+          inByPocket: Object.create(null),
+          outByPocket: Object.create(null)
+        };
+        trByMonth[ym] = bucket;
+      }
+      bucket.outByPocket[tr.fromPocketId] = (bucket.outByPocket[tr.fromPocketId] || 0) + tr.amountCents;
+      bucket.inByPocket[tr.toPocketId] = (bucket.inByPocket[tr.toPocketId] || 0) + tr.amountCents;
+    }
+
+    const list = pockets.list;
+    const schedule = pockets.schedule;
+    let schedIdx = -1;
+
+    let carry = Object.create(null);
+    let sweptIn = Object.create(null);
+    for (let i = 0; i < list.length; i++) {
+      const pid = list[i].id;
+      carry[pid] = Object.prototype.hasOwnProperty.call(pockets.initialBalances, pid)
+        ? pockets.initialBalances[pid]
+        : 0;
+      sweptIn[pid] = 0;
+    }
+
+    let curMonth = startMonth;
+    while (curMonth && curMonth <= month) {
+      while (schedIdx + 1 < schedule.length && schedule[schedIdx + 1].fromMonth <= curMonth) {
+        schedIdx++;
+      }
+      const activeAmounts = schedIdx >= 0 ? schedule[schedIdx].amounts : null;
+      const monthOverrides = Object.prototype.hasOwnProperty.call(pockets.overrides, curMonth)
+        ? pockets.overrides[curMonth]
+        : null;
+      const txBucket = txByMonth[curMonth] || null;
+      const trBucket = trByMonth[curMonth] || null;
+
+      const closingByPocket = Object.create(null);
+      const isTarget = curMonth === month;
+      const rowScratch = isTarget ? new Array(list.length) : null;
+
+      let totalContributions = 0;
+      let totalSpent = 0;
+      let totalClosing = 0;
+      let totalSweep = 0;
+
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        const pid = p.id;
+        const amountCents = (activeAmounts && Object.prototype.hasOwnProperty.call(activeAmounts, pid))
+          ? activeAmounts[pid]
+          : 0;
+        const openingCents = carry[pid];
+        const sweptInCents = sweptIn[pid];
+        const overridden = Boolean(monthOverrides && Object.prototype.hasOwnProperty.call(monthOverrides, pid));
+
+        let contributionCents;
+        if (overridden) {
+          contributionCents = monthOverrides[pid];
+        } else if (p.mode === 'topup') {
+          contributionCents = Math.max(0, amountCents - openingCents);
+        } else {
+          contributionCents = amountCents;
+        }
+
+        const incomeCents = (txBucket && txBucket.incomeByPocket[pid]) || 0;
+        const spentCents = (txBucket && txBucket.spentByPocket[pid]) || 0;
+        const transfersInCents = (trBucket && trBucket.inByPocket[pid]) || 0;
+        const transfersOutCents = (trBucket && trBucket.outByPocket[pid]) || 0;
+
+        const availableCents = openingCents + contributionCents + incomeCents + transfersInCents - transfersOutCents;
+        const closingCents = availableCents - spentCents;
+        closingByPocket[pid] = closingCents;
+
+        if (isTarget) {
+          totalContributions += contributionCents;
+          totalSpent += spentCents;
+          totalClosing += closingCents;
+          if (p.mode === 'sweep') {
+            totalSweep += closingCents;
+          }
+          const usedPct = availableCents > 0 ? Math.round((spentCents / availableCents) * 100) : null;
+          rowScratch[i] = {
+            id: pid,
+            label: p.label,
+            colorSlot: p.colorSlot,
+            mode: p.mode,
+            sweepTo: p.sweepTo,
+            amountCents: amountCents,
+            contributionCents: contributionCents,
+            overridden: overridden,
+            openingCents: openingCents,
+            sweptInCents: sweptInCents,
+            incomeCents: incomeCents,
+            spentCents: spentCents,
+            transfersInCents: transfersInCents,
+            transfersOutCents: transfersOutCents,
+            availableCents: availableCents,
+            closingCents: closingCents,
+            usedPct: usedPct,
+            next: null
+          };
+        }
+      }
+
+      // Compute end-of-month rollover to next month
+      const nextCarry = Object.create(null);
+      const nextSweptIn = Object.create(null);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        nextSweptIn[p.id] = 0;
+        nextCarry[p.id] = p.mode === 'sweep' ? 0 : closingByPocket[p.id];
+      }
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        if (p.mode === 'sweep' && p.sweepTo && Object.prototype.hasOwnProperty.call(nextCarry, p.sweepTo)) {
+          nextCarry[p.sweepTo] += closingByPocket[p.id];
+          nextSweptIn[p.sweepTo] += closingByPocket[p.id];
+        }
+      }
+
+      if (isTarget) {
+        const nextMonth = shiftMonth(curMonth, 1);
+        let nextSchedIdx = schedIdx;
+        if (nextMonth) {
+          while (nextSchedIdx + 1 < schedule.length && schedule[nextSchedIdx + 1].fromMonth <= nextMonth) {
+            nextSchedIdx++;
+          }
+        }
+        const nextAmounts = nextSchedIdx >= 0 ? schedule[nextSchedIdx].amounts : null;
+        let nextContributionsCents = 0;
+
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          const pid = p.id;
+          const nextAmt = (nextAmounts && Object.prototype.hasOwnProperty.call(nextAmounts, pid))
+            ? nextAmounts[pid]
+            : 0;
+
+          if (p.mode === 'sweep') {
+            rowScratch[i].next = {
+              type: 'sweep',
+              toPocketId: p.sweepTo,
+              amountCents: closingByPocket[pid]
+            };
+            nextContributionsCents += nextAmt;
+          } else {
+            const cNext = nextCarry[pid];
+            const nextContrib = p.mode === 'topup' ? Math.max(0, nextAmt - cNext) : nextAmt;
+            rowScratch[i].next = {
+              type: 'carry',
+              carryCents: cNext,
+              nextContributionCents: nextContrib
+            };
+            nextContributionsCents += nextContrib;
+          }
+        }
+
+        const distributableIncomeCents = txBucket ? txBucket.distributableIncome : 0;
+        const unpocketedExpenseCents = txBucket ? txBucket.unpocketedExpense : 0;
+
+        return {
+          month: month,
+          started: true,
+          startMonth: startMonth,
+          isCurrentMonth: isCurrentMonth,
+          pockets: rowScratch,
+          totals: {
+            distributableIncomeCents: distributableIncomeCents,
+            contributionsCents: totalContributions,
+            unassignedCents: distributableIncomeCents - totalContributions,
+            spentCents: totalSpent,
+            unpocketedExpenseCents: unpocketedExpenseCents,
+            closingCents: totalClosing,
+            sweepCents: totalSweep,
+            nextContributionsCents: nextContributionsCents
+          }
+        };
+      }
+
+      carry = nextCarry;
+      sweptIn = nextSweptIn;
+      curMonth = shiftMonth(curMonth, 1);
+    }
+
+    return {
+      month: month,
+      started: false,
+      startMonth: startMonth,
+      isCurrentMonth: isCurrentMonth,
+      pockets: [],
+      totals: {
+        distributableIncomeCents: 0,
+        contributionsCents: 0,
+        unassignedCents: 0,
+        spentCents: 0,
+        unpocketedExpenseCents: 0,
+        closingCents: 0,
+        sweepCents: 0,
+        nextContributionsCents: 0
+      }
+    };
   }
 
   function listTransactions(fs, filters) {
@@ -17835,6 +18913,9 @@
     const type = (opts.type === 'gasto' || opts.type === 'ingreso') ? opts.type : null;
     const categoryId = (typeof opts.categoryId === 'string' && opts.categoryId.trim() && opts.categoryId.trim() !== 'all')
       ? opts.categoryId.trim()
+      : null;
+    const rawPocketFilter = (typeof opts.pocketId === 'string' && opts.pocketId.trim() && opts.pocketId.trim() !== 'all')
+      ? opts.pocketId.trim()
       : null;
     const rawSearch = typeof opts.search === 'string' ? opts.search.trim() : '';
     const normQuery = rawSearch ? normalizeText(rawSearch) : '';
@@ -17847,6 +18928,13 @@
       if (month && tx.date.slice(0, 7) !== month) continue;
       if (type && tx.type !== type) continue;
       if (categoryId && tx.categoryId !== categoryId) continue;
+      if (rawPocketFilter) {
+        if (rawPocketFilter === 'none') {
+          if (tx.pocketId !== null) continue;
+        } else if (tx.pocketId !== rawPocketFilter) {
+          continue;
+        }
+      }
       if (normQuery) {
         const cat = catMap[tx.categoryId];
         const haystack = normalizeText((tx.note || '') + ' ' + (cat ? cat.label : ''));
@@ -18064,7 +19152,6 @@
     });
     if (!template) return base;
 
-    // Already exists as the template itself or already materialized in this month
     if (template.date.slice(0, 7) === month) return base;
     const alreadyExists = base.transactions.some(function (t) {
       return t.date.slice(0, 7) === month && t.recurringFrom === tplId;
@@ -18088,6 +19175,7 @@
       type: template.type,
       amountCents: template.amountCents,
       categoryId: template.categoryId,
+      pocketId: template.pocketId,
       note: template.note,
       recurring: false,
       recurringFrom: tplId,
@@ -18099,7 +19187,8 @@
       transactions: base.transactions.concat([copy]),
       budgets: base.budgets,
       customCategories: base.customCategories,
-      viewMonth: base.viewMonth
+      viewMonth: base.viewMonth,
+      pockets: base.pockets
     });
   }
 
@@ -18117,19 +19206,23 @@
   function toCsv(fs, month) {
     const base = sanitizeFinanceState(fs);
     const catMap = buildCategoryMap(base.customCategories);
+    const pocketMap = buildPocketMap(base.pockets.list);
     const rows = listTransactions(base, isValidYearMonth(month) ? { month: month } : {});
 
-    const lines = ['fecha;tipo;categoria;importe;nota'];
+    const lines = ['fecha;tipo;categoria;importe;nota;pocket'];
     for (let i = 0; i < rows.length; i++) {
       const tx = rows[i];
       const cat = catMap[tx.categoryId];
       const catLabel = cat ? cat.label : tx.categoryId;
+      const pocket = tx.pocketId ? pocketMap[tx.pocketId] : null;
+      const pocketLabel = pocket ? pocket.label : '';
       lines.push([
         tx.date,
         tx.type,
         escapeCsvCell(catLabel),
         formatCentsCsv(tx.amountCents),
-        escapeCsvCell(tx.note)
+        escapeCsvCell(tx.note),
+        escapeCsvCell(pocketLabel)
       ].join(';'));
     }
     return lines.join('\n');
@@ -18137,6 +19230,7 @@
 
   return {
     DEFAULT_CATEGORIES: DEFAULT_CATEGORIES,
+    DEFAULT_POCKETS: DEFAULT_POCKETS,
     createDefaultFinanceState: createDefaultFinanceState,
     sanitizeFinanceState: sanitizeFinanceState,
     parseAmountToCents: parseAmountToCents,
@@ -18147,6 +19241,15 @@
     upsertTransaction: upsertTransaction,
     deleteTransaction: deleteTransaction,
     setBudget: setBudget,
+    setupPockets: setupPockets,
+    upsertPocket: upsertPocket,
+    setPocketAmounts: setPocketAmounts,
+    deletePocket: deletePocket,
+    setPocketOverride: setPocketOverride,
+    upsertPocketTransfer: upsertPocketTransfer,
+    deletePocketTransfer: deletePocketTransfer,
+    getPocketAmounts: getPocketAmounts,
+    getPocketsLedger: getPocketsLedger,
     listTransactions: listTransactions,
     getMonthSummary: getMonthSummary,
     getMonthlyTrend: getMonthlyTrend,
@@ -20238,6 +21341,508 @@
     escapeHtml: escapeHtml,
     renderMacroBadges: renderMacroBadges,
     CATEGORY_META: CATEGORY_META
+  };
+});
+
+</script>
+  <script>
+/* src/ui/theme.js */
+/**
+ * EIPCS — Tema claro / oscuro (v1.5).
+ *
+ * La app usa Tailwind por CDN sin variantes `dark:`. En lugar de duplicar clases en los
+ * 14 renderers, este módulo genera bajo demanda una regla oscura para cada clase de color
+ * que aparece en el DOM (igual que hace el propio CDN de Tailwind con las clases claras).
+ *
+ * Especificidad: las reglas base usan `:where(html.dark) body .clase` → (0,1,1). Ganan a la
+ * clase base de Tailwind (0,1,0) y pierden ante sus variantes `hover:`/`focus:` (0,2,0), que por
+ * eso siguen funcionando con su color original. Las variantes que sí remapeamos usan (0,2,1).
+ *
+ * Preferencia: localStorage `eipcs_theme` = 'light' | 'dark'. Sin valor guardado se sigue al
+ * sistema (prefers-color-scheme). Es una preferencia del dispositivo: no viaja en el estado.
+ */
+(function (root, factory) {
+  'use strict';
+  var api = factory(root);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.Theme = api;
+  }
+  if (root && root.document && root.EIPCS_THEME_NO_AUTO !== true) {
+    api.install(root);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
+  'use strict';
+
+  var STORAGE_KEY = 'eipcs_theme';
+  var STYLE_ID = 'eipcs-dark-theme';
+  var TOGGLE_ID = 'btn-theme-toggle';
+
+  // Superficies oscuras (de la más profunda a la más elevada).
+  var DARK = {
+    page: '#0A0F1C',
+    surface: '#111A2B',
+    surface2: '#162133',
+    surface3: '#1C283C',
+    surface4: '#263449',
+    surface5: '#334360',
+    line: '#26354B',
+    lineSoft: '#1E2A3D',
+    lineStrong: '#33445E',
+    text: '#E2E8F0'
+  };
+
+  // Escala neutra (slate y alias). Valor null = se conserva el color original de Tailwind.
+  var NEUTRAL_BG = { white: DARK.surface, '50': DARK.surface2, '100': DARK.surface3, '200': DARK.surface4, '300': DARK.surface5, '400': '#52627A', '800': DARK.surface5, '900': '#2A3A55', '950': '#1E293B' };
+  var NEUTRAL_TEXT = { black: '#F1F5F9', '300': '#4A5A72', '400': '#7C8BA1', '500': '#94A3B8', '600': '#A8B4C6', '700': '#CBD5E1', '800': '#E2E8F0', '900': '#F1F5F9', '950': '#F8FAFC' };
+  var NEUTRAL_BORDER = { '50': DARK.lineSoft, '100': DARK.lineSoft, '200': DARK.line, '300': DARK.lineStrong, '400': '#475569', '800': '#475569', '900': '#475569', '950': '#475569' };
+  var NEUTRAL_GRADIENT = { white: DARK.surface, '50': DARK.surface, '100': DARK.surface2 };
+  var NEUTRAL_FAMILIES = { slate: 1, gray: 1, zinc: 1, neutral: 1, stone: 1 };
+
+  // Tonos de acento de Tailwind v3 (solo los pasos que usa el mapeo).
+  var ACCENT = {
+    red: ['#fca5a5', '#f87171', '#ef4444'],
+    orange: ['#fdba74', '#fb923c', '#f97316'],
+    amber: ['#fcd34d', '#fbbf24', '#f59e0b'],
+    yellow: ['#fde047', '#facc15', '#eab308'],
+    lime: ['#bef264', '#a3e635', '#84cc16'],
+    green: ['#86efac', '#4ade80', '#22c55e'],
+    emerald: ['#6ee7b7', '#34d399', '#10b981'],
+    teal: ['#5eead4', '#2dd4bf', '#14b8a6'],
+    cyan: ['#67e8f9', '#22d3ee', '#06b6d4'],
+    sky: ['#7dd3fc', '#38bdf8', '#0ea5e9'],
+    blue: ['#93c5fd', '#60a5fa', '#3b82f6'],
+    indigo: ['#a5b4fc', '#818cf8', '#6366f1'],
+    violet: ['#c4b5fd', '#a78bfa', '#8b5cf6'],
+    purple: ['#d8b4fe', '#c084fc', '#a855f7'],
+    fuchsia: ['#f0abfc', '#e879f9', '#d946ef'],
+    pink: ['#f9a8d4', '#f472b6', '#ec4899'],
+    rose: ['#fda4af', '#fb7185', '#f43f5e']
+  };
+  var ACCENT_BG_ALPHA = { '50': 0.12, '100': 0.18, '200': 0.26, '300': 0.38 };
+
+  var ARBITRARY = {
+    'bg-[#F8FAFC]': ['background-color', DARK.page],
+    'bg-[#f8fafc]': ['background-color', DARK.page],
+    'border-[#E2E8F0]': ['border-color', DARK.line],
+    'border-[#e2e8f0]': ['border-color', DARK.line]
+  };
+
+  var VARIANTS = {
+    hover: ':hover',
+    focus: ':focus',
+    'focus-visible': ':focus-visible',
+    'focus-within': ':focus-within',
+    active: ':active',
+    disabled: ':disabled',
+    file: '::file-selector-button'
+  };
+
+  var UTILITY_RE = /^(bg|text|border|border-[trblxy]|divide|ring|from|via|to|placeholder)-(white|black|[a-z]+)(?:-(50|[1-9]00|950))?(?:\/(\d{1,3}))?$/;
+
+  var STATIC_CSS = [
+    'html.dark{color-scheme:dark}',
+    'html.dark body{background-color:' + DARK.page + ';color:' + DARK.text + '}',
+    'html.dark *,html.dark ::before,html.dark ::after{--tw-ring-offset-color:' + DARK.surface + '}',
+    'html.dark ::placeholder{color:#64748B}',
+    // Colores fijos dentro de los SVG de los gráficos (atributos de presentación).
+    'html.dark [stroke="#E2E8F0" i],html.dark [stroke="#F1F5F9" i]{stroke:' + DARK.line + '}',
+    'html.dark [fill="#E2E8F0" i],html.dark [fill="#F1F5F9" i]{fill:' + DARK.line + '}',
+    'html.dark [fill="#0F172A" i],html.dark [fill="#1E293B" i]{fill:#F1F5F9}',
+    'html.dark [fill="#334155" i]{fill:#CBD5E1}',
+    'html.dark [fill="#475569" i]{fill:#A8B4C6}',
+    'html.dark [fill="#64748B" i]{fill:#94A3B8}',
+    'html.dark [stroke="#FFFFFF" i],html.dark [stroke="#FFF" i],html.dark [stroke="white" i]{stroke:' + DARK.surface + '}',
+    'html.dark input[type="date"],html.dark input[type="month"],html.dark select{color-scheme:dark}'
+  ].join('\n');
+
+  function hexToRgb(hex) {
+    var h = String(hex).replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgba(hex, alpha) {
+    var c = hexToRgb(hex);
+    var a = Math.round(Math.max(0, Math.min(1, alpha)) * 1000) / 1000;
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+  }
+
+  function withOpacity(hex, opacityPct) {
+    if (opacityPct === null) return hex;
+    return rgba(hex, opacityPct / 100);
+  }
+
+  function cssEscapeClass(token) {
+    return String(token).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+  }
+
+  /**
+   * Color oscuro para (propiedad, familia, paso, opacidad). Devuelve null si se conserva el original.
+   */
+  function darkColorFor(prop, family, shade, opacityPct) {
+    var key = shade || family; // white / black no tienen paso
+    var kind = prop.indexOf('border') === 0 || prop === 'divide' ? 'border' : prop;
+
+    if (family === 'white' || family === 'black' || NEUTRAL_FAMILIES[family]) {
+      if (kind === 'bg') {
+        if (family === 'black') return null;
+        // Velos translúcidos sobre fondos de color o imágenes (bg-white/15, bg-slate-900/60…): se conservan.
+        if (family === 'white' && opacityPct !== null && opacityPct < 50) return null;
+        if (family !== 'white' && opacityPct !== null && (shade === '800' || shade === '900' || shade === '950')) return null;
+        var bg = NEUTRAL_BG[key];
+        return bg ? withOpacity(bg, opacityPct) : null;
+      }
+      if (kind === 'text') {
+        var tx = NEUTRAL_TEXT[key];
+        return tx ? withOpacity(tx, opacityPct) : null;
+      }
+      if (kind === 'border') {
+        if (family === 'white' || family === 'black') return null;
+        var bd = NEUTRAL_BORDER[key];
+        return bd ? withOpacity(bd, opacityPct) : null;
+      }
+      if (kind === 'ring') {
+        return (shade === '50' || shade === '100' || shade === '200') ? 'rgba(148,163,184,0.25)' : null;
+      }
+      if (kind === 'from' || kind === 'via' || kind === 'to') {
+        return NEUTRAL_GRADIENT[key] || null;
+      }
+      return null;
+    }
+
+    var tones = ACCENT[family];
+    if (!tones || !shade) return null;
+    var c300 = tones[0];
+    var c400 = tones[1];
+    var c500 = tones[2];
+    var op = opacityPct === null ? 1 : Math.max(0.5, opacityPct / 100);
+
+    if (kind === 'bg') {
+      var a = ACCENT_BG_ALPHA[shade];
+      return a ? rgba(c500, a * op) : null;
+    }
+    if (kind === 'text') {
+      if (shade === '600') return c400;
+      if (shade === '700' || shade === '800' || shade === '900' || shade === '950') return withOpacity(c300, opacityPct);
+      return null;
+    }
+    if (kind === 'border') {
+      if (shade === '50' || shade === '100' || shade === '200') return rgba(c500, 0.32);
+      if (shade === '300' || shade === '400') return rgba(c400, 0.55);
+      return null;
+    }
+    if (kind === 'ring') {
+      return (shade === '50' || shade === '100' || shade === '200' || shade === '300') ? rgba(c500, 0.4) : null;
+    }
+    if (kind === 'from' || kind === 'via' || kind === 'to') {
+      return (shade === '50' || shade === '100' || shade === '200') ? rgba(c500, 0.14) : null;
+    }
+    return null;
+  }
+
+  function declarationFor(prop, color) {
+    switch (prop) {
+      case 'bg': return 'background-color:' + color;
+      case 'text': return 'color:' + color;
+      case 'border': return 'border-color:' + color;
+      case 'border-t': return 'border-top-color:' + color;
+      case 'border-b': return 'border-bottom-color:' + color;
+      case 'border-l': return 'border-left-color:' + color;
+      case 'border-r': return 'border-right-color:' + color;
+      case 'border-x': return 'border-left-color:' + color + ';border-right-color:' + color;
+      case 'border-y': return 'border-top-color:' + color + ';border-bottom-color:' + color;
+      case 'divide': return 'border-color:' + color;
+      case 'ring': return '--tw-ring-color:' + color;
+      case 'placeholder': return 'color:' + color;
+      // Solo se redefine la parada propia: así un `to-*` conservado no se sobrescribe.
+      case 'from': return '--tw-gradient-from:' + color + ' var(--tw-gradient-from-position)';
+      case 'to': return '--tw-gradient-to:' + color + ' var(--tw-gradient-to-position)';
+      case 'via': return '--tw-gradient-stops:var(--tw-gradient-from), ' + color + ' var(--tw-gradient-via-position), var(--tw-gradient-to)';
+      default: return null;
+    }
+  }
+
+  /**
+   * Regla CSS oscura para una clase (con o sin variante), o null si la clase no necesita cambio.
+   */
+  function darkRuleFor(token) {
+    if (typeof token !== 'string' || !token || token.length > 80) return null;
+    var variant = '';
+    var utility = token;
+    var idx = token.lastIndexOf(':');
+    if (idx !== -1) {
+      variant = token.slice(0, idx);
+      utility = token.slice(idx + 1);
+      if (variant !== 'group-hover' && variant !== 'file:hover' && !Object.prototype.hasOwnProperty.call(VARIANTS, variant)) return null;
+    }
+
+    var prop;
+    var color;
+    if (Object.prototype.hasOwnProperty.call(ARBITRARY, utility)) {
+      prop = ARBITRARY[utility][0] === 'background-color' ? 'bg' : 'border';
+      color = ARBITRARY[utility][1];
+    } else {
+      var m = UTILITY_RE.exec(utility);
+      if (!m) return null;
+      var family = m[2];
+      var shade = m[3] || null;
+      var opacity = m[4] !== undefined ? Number(m[4]) : null;
+      if (family !== 'white' && family !== 'black' && !shade) return null;
+      if ((family === 'white' || family === 'black') && shade) return null;
+      prop = m[1];
+      color = darkColorFor(prop, family, shade, opacity);
+    }
+    if (!color) return null;
+
+    var decl = declarationFor(prop, color);
+    if (!decl) return null;
+
+    var cls = '.' + cssEscapeClass(token);
+    var selector;
+    if (variant === 'group-hover') {
+      selector = ':where(html.dark) body .group:hover ' + cls;
+    } else if (variant === 'file:hover') {
+      selector = ':where(html.dark) body ' + cls + '::file-selector-button:hover';
+    } else if (variant) {
+      selector = ':where(html.dark) body ' + cls + VARIANTS[variant];
+    } else {
+      selector = ':where(html.dark) body ' + cls;
+    }
+    if (prop === 'divide') {
+      selector += ' > :not([hidden]) ~ :not([hidden])';
+    } else if (prop === 'placeholder') {
+      selector += '::placeholder';
+    }
+    return selector + '{' + decl + '}';
+  }
+
+  function normalizeMode(value) {
+    return (value === 'light' || value === 'dark') ? value : null;
+  }
+
+  function resolveTheme(storedMode, prefersDark) {
+    var mode = normalizeMode(storedMode);
+    if (mode) return mode;
+    return prefersDark ? 'dark' : 'light';
+  }
+
+  function nextMode(currentResolved) {
+    return currentResolved === 'dark' ? 'light' : 'dark';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navegador
+  // ---------------------------------------------------------------------------
+  var runtime = null;
+
+  function readStored(win) {
+    try {
+      return normalizeMode(win.localStorage && win.localStorage.getItem(STORAGE_KEY));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeStored(win, mode) {
+    try {
+      if (win.localStorage) win.localStorage.setItem(STORAGE_KEY, mode);
+    } catch (e) {
+      // Almacenamiento no disponible: el tema se aplica solo en esta sesión.
+    }
+  }
+
+  function getMediaQuery(win) {
+    try {
+      return typeof win.matchMedia === 'function' ? win.matchMedia('(prefers-color-scheme: dark)') : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function collectTokens(node, out) {
+    if (!node || node.nodeType !== 1) return;
+    var cls = node.getAttribute && node.getAttribute('class');
+    if (cls) out.push(cls);
+    if (typeof node.querySelectorAll === 'function') {
+      var list = node.querySelectorAll('[class]');
+      for (var i = 0; i < list.length; i++) {
+        out.push(list[i].getAttribute('class'));
+      }
+    }
+  }
+
+  function addRulesFor(classStrings) {
+    if (!runtime || !runtime.styleEl) return 0;
+    var added = [];
+    for (var i = 0; i < classStrings.length; i++) {
+      var parts = String(classStrings[i] || '').split(/\s+/);
+      for (var j = 0; j < parts.length; j++) {
+        var t = parts[j];
+        if (!t || runtime.seen.has(t)) continue;
+        runtime.seen.add(t);
+        var rule = darkRuleFor(t);
+        if (rule) added.push(rule);
+      }
+    }
+    if (added.length) {
+      runtime.styleEl.appendChild(runtime.doc.createTextNode('\n' + added.join('\n')));
+    }
+    return added.length;
+  }
+
+  function scanDocument() {
+    if (!runtime || !runtime.doc.body) return;
+    var tokens = [];
+    collectTokens(runtime.doc.body, tokens);
+    addRulesFor(tokens);
+  }
+
+  function ensureStyleEl(doc) {
+    var el = doc.getElementById(STYLE_ID);
+    if (!el) {
+      el = doc.createElement('style');
+      el.id = STYLE_ID;
+      el.appendChild(doc.createTextNode(STATIC_CSS));
+      (doc.head || doc.documentElement).appendChild(el);
+    }
+    return el;
+  }
+
+  function startObserver() {
+    if (!runtime || runtime.observer || typeof runtime.win.MutationObserver !== 'function' || !runtime.doc.body) return;
+    runtime.observer = new runtime.win.MutationObserver(function (mutations) {
+      var tokens = [];
+      for (var i = 0; i < mutations.length; i++) {
+        var mu = mutations[i];
+        if (mu.type === 'attributes') {
+          var c = mu.target.getAttribute && mu.target.getAttribute('class');
+          if (c) tokens.push(c);
+        } else if (mu.addedNodes) {
+          for (var k = 0; k < mu.addedNodes.length; k++) collectTokens(mu.addedNodes[k], tokens);
+        }
+      }
+      if (tokens.length) addRulesFor(tokens);
+    });
+    runtime.observer.observe(runtime.doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  }
+
+  function updateToggleButton() {
+    if (!runtime) return;
+    var btn = runtime.doc.getElementById(TOGGLE_ID);
+    if (!btn) return;
+    var isDark = runtime.resolved === 'dark';
+    btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+    btn.setAttribute('aria-label', isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro');
+    btn.setAttribute('title', isDark ? 'Modo claro' : 'Modo oscuro');
+    btn.setAttribute('data-theme', runtime.resolved);
+    var sun = btn.querySelector('[data-theme-icon="sun"]');
+    var moon = btn.querySelector('[data-theme-icon="moon"]');
+    if (sun) sun.classList.toggle('hidden', !isDark);
+    if (moon) moon.classList.toggle('hidden', isDark);
+  }
+
+  function applyResolved(resolved) {
+    if (!runtime) return;
+    runtime.resolved = resolved;
+    var html = runtime.doc.documentElement;
+    if (html && html.classList) html.classList.toggle('dark', resolved === 'dark');
+    var meta = runtime.doc.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute('content', resolved === 'dark' ? 'dark' : 'light');
+    if (resolved === 'dark') {
+      scanDocument();
+      startObserver();
+    }
+    updateToggleButton();
+  }
+
+  function bindToggle() {
+    if (!runtime || runtime.bound) return;
+    var btn = runtime.doc.getElementById(TOGGLE_ID);
+    if (!btn) return;
+    runtime.bound = true;
+    btn.addEventListener('click', function () {
+      toggle();
+    });
+    updateToggleButton();
+  }
+
+  function onDomReady() {
+    if (!runtime) return;
+    if (runtime.resolved === 'dark') {
+      scanDocument();
+      startObserver();
+    }
+    bindToggle();
+  }
+
+  function install(win) {
+    if (!win || !win.document) return null;
+    if (runtime && runtime.win === win) return getResolved();
+    var doc = win.document;
+    runtime = {
+      win: win,
+      doc: doc,
+      styleEl: null,
+      seen: new Set(),
+      observer: null,
+      bound: false,
+      resolved: 'light',
+      media: getMediaQuery(win)
+    };
+    runtime.styleEl = ensureStyleEl(doc);
+    applyResolved(resolveTheme(readStored(win), Boolean(runtime.media && runtime.media.matches)));
+
+    if (runtime.media) {
+      var onSystemChange = function (e) {
+        if (!readStored(win)) applyResolved(e.matches ? 'dark' : 'light');
+      };
+      if (typeof runtime.media.addEventListener === 'function') runtime.media.addEventListener('change', onSystemChange);
+      else if (typeof runtime.media.addListener === 'function') runtime.media.addListener(onSystemChange);
+    }
+
+    if (doc.readyState === 'loading') {
+      doc.addEventListener('DOMContentLoaded', onDomReady);
+    } else {
+      onDomReady();
+    }
+    return runtime.resolved;
+  }
+
+  function setMode(mode) {
+    var m = normalizeMode(mode);
+    if (!runtime || !m) return null;
+    writeStored(runtime.win, m);
+    applyResolved(m);
+    return m;
+  }
+
+  function toggle() {
+    if (!runtime) return null;
+    return setMode(nextMode(runtime.resolved));
+  }
+
+  function getResolved() {
+    return runtime ? runtime.resolved : null;
+  }
+
+  return {
+    STORAGE_KEY: STORAGE_KEY,
+    STATIC_CSS: STATIC_CSS,
+    DARK_COLORS: DARK,
+    darkRuleFor: darkRuleFor,
+    darkColorFor: darkColorFor,
+    normalizeMode: normalizeMode,
+    resolveTheme: resolveTheme,
+    nextMode: nextMode,
+    install: install,
+    setMode: setMode,
+    toggle: toggle,
+    getResolved: getResolved
   };
 });
 
@@ -23541,13 +25146,31 @@
     'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
   ];
 
-  var MOOD_META = Object.freeze({
-    1: Object.freeze({ value: 1, icon: '😞', label: 'Muy bajo', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' }),
-    2: Object.freeze({ value: 2, icon: '😕', label: 'Bajo', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' }),
-    3: Object.freeze({ value: 3, icon: '😐', label: 'Normal', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' }),
-    4: Object.freeze({ value: 4, icon: '🙂', label: 'Bien', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' }),
-    5: Object.freeze({ value: 5, icon: '😄', label: 'Excelente', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' })
-  });
+  // Nota del día (0..10, paso 0,1). El color acompaña al número, nunca lo sustituye.
+  var RATING_TIERS = Object.freeze([
+    Object.freeze({ min: 8, label: 'Genial', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' }),
+    Object.freeze({ min: 6, label: 'Bien', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200' }),
+    Object.freeze({ min: 4, label: 'Regular', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' }),
+    Object.freeze({ min: 0, label: 'Flojo', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' })
+  ]);
+
+  function normalizeRating(raw) {
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
+    var n = Number(typeof raw === 'string' ? raw.replace(',', '.') : raw);
+    if (!isFinite(n) || n < 0 || n > 10) return null;
+    return Math.round(n * 10) / 10;
+  }
+
+  function formatRating(r) {
+    return Number(r).toFixed(1).replace('.', ',');
+  }
+
+  function getRatingTier(r) {
+    for (var i = 0; i < RATING_TIERS.length; i++) {
+      if (r >= RATING_TIERS[i].min) return RATING_TIERS[i];
+    }
+    return RATING_TIERS[RATING_TIERS.length - 1];
+  }
 
   function fallbackEscapeHtml(str) {
     if (str === null || str === undefined) return '';
@@ -23740,7 +25363,7 @@
         '<div data-testid="journal-kpi-month" class="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-xs">' +
           '<p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Este mes</p>' +
           '<p class="text-xl sm:text-2xl font-extrabold text-indigo-700 mt-1">' + esc(String(stats.thisMonth)) + '</p>' +
-          '<p class="text-xs text-slate-500 mt-1">Entradas del mes actual</p>' +
+          '<p data-testid="journal-kpi-month-rating" class="text-xs text-slate-500 mt-1">' + (typeof stats.avgRatingThisMonth === 'number' ? 'Nota media ' + esc(formatRating(stats.avgRatingThisMonth)) + ' / 10' : 'Entradas del mes actual') + '</p>' +
         '</div>' +
         '<div data-testid="journal-kpi-streak" class="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-xs">' +
           '<p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Racha actual</p>' +
@@ -23786,11 +25409,14 @@
           baseCls += ' ring-2 ring-indigo-400 ring-offset-1';
         }
 
-        var dotHtml = cell.hasEntry
-          ? '<span class="w-1.5 h-1.5 rounded-full mt-0.5 ' + (cell.inMonth ? 'bg-white' : 'bg-indigo-500') + '" aria-hidden="true"></span>'
-          : '<span class="w-1.5 h-1.5 mt-0.5" aria-hidden="true"></span>';
+        var cellRating = cell.hasEntry ? normalizeRating(cell.rating) : null;
+        var dotHtml = cellRating !== null
+          ? '<span data-testid="journal-calendar-rating" class="text-[9px] leading-none mt-0.5 font-bold tabular-nums opacity-90" aria-hidden="true">' + esc(formatRating(cellRating)) + '</span>'
+          : (cell.hasEntry
+            ? '<span class="w-1.5 h-1.5 rounded-full mt-0.5 ' + (cell.inMonth ? 'bg-white' : 'bg-indigo-500') + '" aria-hidden="true"></span>'
+            : '<span class="w-1.5 h-1.5 mt-0.5" aria-hidden="true"></span>');
 
-        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? ' (con entrada)' : ' (sin entrada)');
+        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (cellRating !== null ? ' (con entrada, nota ' + formatRating(cellRating) + ')' : ' (con entrada)') : ' (sin entrada)');
 
         cellsHtml += (
           '<button type="button" data-action="journal-open" data-date="' + esc(cell.date) + '" data-has-entry="' + (cell.hasEntry ? 'true' : 'false') + '" aria-label="' + esc(ariaLabel) + '" class="' + baseCls + '">' +
@@ -23841,15 +25467,17 @@
       }
     }
 
-    var moodMeta = (entry.mood && MOOD_META[entry.mood]) ? MOOD_META[entry.mood] : null;
-    var moodBadgeHtml = moodMeta
-      ? (
-        '<span data-testid="journal-card-mood" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ' + moodMeta.badgeClass + '">' +
-          '<span aria-hidden="true">' + moodMeta.icon + '</span>' +
-          '<span>' + esc(moodMeta.label) + '</span>' +
+    var entryRating = normalizeRating(entry.rating);
+    var ratingBadgeHtml = '';
+    if (entryRating !== null) {
+      var tier = getRatingTier(entryRating);
+      ratingBadgeHtml = (
+        '<span data-testid="journal-card-rating" title="Nota del día: ' + esc(tier.label) + '" class="inline-flex items-baseline gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border tabular-nums ' + tier.badgeClass + '">' +
+          '<span class="font-extrabold">' + esc(formatRating(entryRating)) + '</span>' +
+          '<span class="opacity-75">/ 10</span>' +
         '</span>'
-      )
-      : '';
+      );
+    }
 
     var actionsHtml = isConfirmingDelete
       ? ''
@@ -23887,7 +25515,7 @@
           '<div class="flex flex-wrap items-start justify-between gap-3">' +
             '<div class="flex flex-wrap items-center gap-2 min-w-0">' +
               '<span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold border border-slate-200">' + esc(upperFirst(formatLongDateES(entry.date))) + '</span>' +
-              moodBadgeHtml +
+              ratingBadgeHtml +
             '</div>' +
             actionsHtml +
           '</div>' +
@@ -23935,7 +25563,7 @@
         listHtml = (
           '<div data-testid="journal-empty-state" class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 sm:p-10 text-center space-y-2">' +
             '<p class="text-base font-bold text-slate-800">Tu diario todavía está vacío.</p>' +
-            '<p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">Escribe una entrada al día con tus reflexiones, estado de ánimo y una foto de cabecera para construir tu hábito diario.</p>' +
+            '<p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">Escribe una entrada al día con tus reflexiones, una nota del día y una foto de cabecera para construir tu hábito diario.</p>' +
             '<div class="pt-2">' +
               '<button type="button" data-action="journal-new" class="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">Escribir mi primera entrada</button>' +
             '</div>' +
@@ -23956,7 +25584,7 @@
           '<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">' +
             '<div class="min-w-0">' +
               '<h2 class="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">Diario</h2>' +
-              '<p class="text-xs sm:text-sm text-slate-500 mt-1">Una entrada por día con título, texto, estado de ánimo e imagen de cabecera.</p>' +
+              '<p class="text-xs sm:text-sm text-slate-500 mt-1">Una entrada por día con título, texto, nota del día e imagen de cabecera.</p>' +
             '</div>' +
             '<div class="flex items-center gap-2 shrink-0">' +
               '<button type="button" data-testid="btn-journal-new" data-action="journal-new" class="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">' +
@@ -23982,21 +25610,8 @@
     var esc = resolved.Fmt.escapeHtml;
     var photoUrls = resolved.photoUrls;
     var isEditing = Boolean(modalState.originalDate);
-    var selectedMood = (Number.isInteger(Number(modalState.mood)) && Number(modalState.mood) >= 1 && Number(modalState.mood) <= 5)
-      ? Number(modalState.mood)
-      : null;
-
-    var moodButtonsHtml = '';
-    for (var mv = 1; mv <= 5; mv++) {
-      var m = MOOD_META[mv];
-      var isActive = selectedMood === mv;
-      moodButtonsHtml += (
-        '<button type="button" data-testid="journal-mood-btn-' + mv + '" data-action="journal-mood" data-mood="' + mv + '" aria-pressed="' + (isActive ? 'true' : 'false') + '" class="flex flex-col items-center justify-center gap-0.5 py-2 px-2 rounded-xl border text-xs font-semibold transition-all ' + (isActive ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50') + '">' +
-          '<span class="text-base leading-none" aria-hidden="true">' + m.icon + '</span>' +
-          '<span class="text-[11px] truncate">' + esc(m.label) + '</span>' +
-        '</button>'
-      );
-    }
+    var modalRating = normalizeRating(modalState.rating);
+    var sliderValue = modalRating === null ? 5 : modalRating;
 
     var activeCover = modalState.pendingCover
       ? modalState.pendingCover
@@ -24044,7 +25659,7 @@
           '<div class="flex items-start justify-between gap-3 mb-4">' +
             '<div>' +
               '<h3 id="journal-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">' + (isEditing ? 'Editar entrada del diario' : 'Nueva entrada del diario') + '</h3>' +
-              '<p class="text-xs text-slate-500 mt-0.5">Guarda una entrada por día con título, texto, estado de ánimo y portada opcional.</p>' +
+              '<p class="text-xs text-slate-500 mt-0.5">Guarda una entrada por día con título, texto, nota del día y portada opcional.</p>' +
             '</div>' +
             '<button type="button" data-action="journal-cancel" aria-label="Cerrar" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">' +
               '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>' +
@@ -24063,11 +25678,16 @@
               '</label>' +
             '</div>' +
 
-            '<div>' +
-              '<span class="block text-xs font-bold text-slate-700 mb-1.5">Estado de ánimo (opcional)</span>' +
-              '<div class="grid grid-cols-5 gap-1.5" role="group" aria-label="Estado de ánimo">' +
-                moodButtonsHtml +
+            '<div data-testid="journal-rating-field" class="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5">' +
+              '<div class="flex items-center justify-between gap-2 mb-1.5">' +
+                '<label for="journal-rating-input" class="text-xs font-bold text-slate-700">Nota del día (opcional)</label>' +
+                '<div class="flex items-center gap-2">' +
+                  '<output id="journal-rating-value" for="journal-rating-input" data-testid="journal-rating-value" class="text-sm font-extrabold tabular-nums ' + (modalRating === null ? 'text-slate-400' : 'text-indigo-700') + '">' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' / 10') + '</output>' +
+                  '<button type="button" id="journal-rating-clear" data-testid="btn-journal-rating-clear" data-action="journal-rating-clear" class="' + (modalRating === null ? 'hidden ' : '') + 'px-2 py-0.5 text-[11px] font-semibold text-slate-500 hover:text-slate-800 bg-white border border-slate-200 rounded-md">Quitar</button>' +
+                '</div>' +
               '</div>' +
+              '<input id="journal-rating-input" type="range" min="0" max="10" step="0.1" value="' + esc(String(sliderValue)) + '" data-testid="journal-rating-input" data-action="journal-field" data-field="rating" aria-valuetext="' + (modalRating === null ? 'Sin nota' : esc(formatRating(modalRating)) + ' de 10') + '" class="w-full accent-indigo-600 cursor-pointer ' + (modalRating === null ? 'opacity-50' : '') + '" />' +
+              '<div class="flex justify-between text-[10px] font-semibold text-slate-400 tabular-nums mt-0.5" aria-hidden="true"><span>0</span><span>5</span><span>10</span></div>' +
             '</div>' +
 
             '<div>' +
@@ -24112,7 +25732,7 @@
       date: targetDate,
       title: existing ? existing.title : '',
       text: existing ? existing.text : '',
-      mood: existing ? existing.mood : null,
+      rating: existing ? normalizeRating(existing.rating) : null,
       existingCover: existing && existing.cover ? Object.assign({}, existing.cover) : null,
       pendingCover: null,
       coverRemoved: false,
@@ -24234,12 +25854,9 @@
       return true;
     }
 
-    if (action === 'journal-mood') {
+    if (action === 'journal-rating-clear') {
       if (!jui.modal || !jui.modal.open) return true;
-      var moodVal = Number(getAttr(el, 'mood', 'data-mood'));
-      if (Number.isInteger(moodVal) && moodVal >= 1 && moodVal <= 5) {
-        jui.modal.mood = (jui.modal.mood === moodVal) ? null : moodVal;
-      }
+      jui.modal.rating = null;
       jui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
@@ -24294,7 +25911,7 @@
           originalDate: modal.originalDate,
           title: modal.title,
           text: modal.text,
-          mood: modal.mood,
+          rating: modal.rating,
           cover: nextCover
         }, getNowIso(ctx));
       } catch (err) {
@@ -24334,6 +25951,23 @@
     return false;
   }
 
+  function syncRatingDom(el, rating) {
+    var doc = el && el.ownerDocument;
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    var text = rating === null ? 'Sin nota' : formatRating(rating) + ' / 10';
+    var out = doc.getElementById('journal-rating-value');
+    if (out) {
+      out.textContent = text;
+      out.className = 'text-sm font-extrabold tabular-nums ' + (rating === null ? 'text-slate-400' : 'text-indigo-700');
+    }
+    if (typeof el.setAttribute === 'function') {
+      el.setAttribute('aria-valuetext', rating === null ? 'Sin nota' : formatRating(rating) + ' de 10');
+    }
+    if (el.classList) el.classList.toggle('opacity-50', rating === null);
+    var clearBtn = doc.getElementById('journal-rating-clear');
+    if (clearBtn && clearBtn.classList) clearBtn.classList.toggle('hidden', rating === null);
+  }
+
   function applyModalFieldValue(el, ctx) {
     var jui = ensureJournalUi(ctx);
     if (!jui.modal || !jui.modal.open) return true;
@@ -24343,10 +25977,11 @@
     if (field === 'date' || field === 'title' || field === 'text') {
       jui.modal[field] = value;
       jui.modal.error = '';
-    } else if (field === 'mood') {
-      var m = Number(value);
-      jui.modal.mood = (Number.isInteger(m) && m >= 1 && m <= 5) ? m : null;
+    } else if (field === 'rating') {
+      // Sin re-render (conserva el foco y el arrastre): se actualiza la etiqueta en el DOM.
+      jui.modal.rating = normalizeRating(value);
       jui.modal.error = '';
+      syncRatingDom(el, jui.modal.rating);
     }
     return true;
   }
@@ -24635,6 +26270,60 @@
     return String(euros) + ',' + (rem < 10 ? ('0' + rem) : String(rem));
   }
 
+  function formatSignedCentsInput(cents) {
+    if (!Number.isInteger(cents)) return '';
+    if (cents === 0) return '0,00';
+    var sign = cents < 0 ? '-' : '';
+    var abs = Math.abs(cents);
+    var euros = Math.floor(abs / 100);
+    var rem = abs % 100;
+    return sign + String(euros) + ',' + (rem < 10 ? ('0' + rem) : String(rem));
+  }
+
+  function parseNonNegEurosToCents(raw, Finance) {
+    if (raw === null || raw === undefined) return 0;
+    var trimmed = String(raw).trim().replace(/^€\s*/, '').replace(/\s*€$/, '').trim();
+    if (!trimmed) return 0;
+    if (/^0+(?:[.,]0{1,2})?$/.test(trimmed)) return 0;
+    return Finance.parseAmountToCents(trimmed);
+  }
+
+  function parseSignedEurosToCents(raw, Finance) {
+    if (raw === null || raw === undefined) return 0;
+    var trimmed = String(raw).trim().replace(/^€\s*/, '').replace(/\s*€$/, '').trim();
+    if (!trimmed) return 0;
+    var isNeg = trimmed.charAt(0) === '-';
+    var unsigned = isNeg ? trimmed.slice(1).trim() : trimmed;
+    if (!unsigned) return null;
+    if (/^0+(?:[.,]0{1,2})?$/.test(unsigned)) return 0;
+    var cents = Finance.parseAmountToCents(unsigned);
+    if (cents === null) return null;
+    return isNeg ? -cents : cents;
+  }
+
+  function slugifyPocketId(label) {
+    var base = String(label || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 34);
+    return 'pk_' + (base || 'pocket');
+  }
+
+  function defaultPocketForTxType(finState, txType) {
+    var pockets = finState && finState.pockets;
+    if (!pockets || !pockets.startMonth || !Array.isArray(pockets.list) || pockets.list.length === 0) {
+      return '';
+    }
+    if (txType === 'ingreso') return '';
+    for (var i = 0; i < pockets.list.length; i++) {
+      if (pockets.list[i].id === 'diario') return 'diario';
+    }
+    return pockets.list[0].id;
+  }
+
   function formatAxisEuros(euros) {
     var n = Math.round(Number(euros) || 0);
     if (n === 0) return '0 €';
@@ -24697,9 +26386,13 @@
         search: '',
         filterType: 'all',
         filterCategory: 'all',
+        filterPocket: 'all',
         confirmDeleteId: null,
         modal: null
       };
+    }
+    if (typeof ctx.ui.finance.filterPocket !== 'string') {
+      ctx.ui.finance.filterPocket = 'all';
     }
     return ctx.ui.finance;
   }
@@ -24725,6 +26418,299 @@
       if (typeof v === 'string' && v.trim()) return v.trim();
     }
     return new Date().toISOString();
+  }
+
+  function renderPocketsSection(finState, viewMonth, todayIso, Finance, esc) {
+    var pocketsCfg = finState.pockets;
+    var todayMonth = todayIso.slice(0, 7);
+    var ledger = Finance.getPocketsLedger(finState, viewMonth, todayIso);
+    var pocketList = Array.isArray(pocketsCfg.list) ? pocketsCfg.list : [];
+    var pocketMap = {};
+    for (var i = 0; i < pocketList.length; i++) {
+      pocketMap[pocketList[i].id] = pocketList[i];
+    }
+
+    if (!pocketsCfg.startMonth) {
+      return (
+        '<section data-testid="fin-pockets-section" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs" aria-label="Pockets">' +
+          '<div data-testid="fin-pockets-onboarding" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">' +
+            '<div class="min-w-0 space-y-1">' +
+              '<h3 class="text-base font-extrabold text-slate-900 tracking-tight">Organiza tu sueldo con pockets</h3>' +
+              '<p class="text-xs sm:text-sm text-slate-600 leading-relaxed">Reparte tu sueldo en sobres mensuales (Viajes, Coche, Ahorro, Ocio y Gastos diarios). Al cerrar el mes, lo que sobra de Gastos diarios pasa a Ahorro y lo que sobra en el resto se descuenta de tu próxima aportación.</p>' +
+            '</div>' +
+            '<button type="button" data-testid="btn-fin-pockets-setup" data-action="fin-open-pockets-config" class="px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors shrink-0">Configurar pockets</button>' +
+          '</div>' +
+        '</section>'
+      );
+    }
+
+    if (!ledger.started) {
+      return (
+        '<section data-testid="fin-pockets-section" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs" aria-label="Pockets">' +
+          '<div data-testid="fin-pockets-not-started" class="flex flex-wrap items-center justify-between gap-3">' +
+            '<div class="min-w-0">' +
+              '<h3 class="text-base font-extrabold text-slate-900 tracking-tight">Pockets</h3>' +
+              '<p class="text-xs sm:text-sm text-slate-500 mt-0.5">El sistema de pockets empieza en <strong>' + esc(formatMonthLabelES(pocketsCfg.startMonth)) + '</strong>. Este mes es anterior al inicio.</p>' +
+            '</div>' +
+            '<button type="button" data-testid="btn-fin-pockets-config" data-action="fin-open-pockets-config" class="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors shrink-0">Configurar pockets</button>' +
+          '</div>' +
+        '</section>'
+      );
+    }
+
+    var t = ledger.totals;
+    var canTransfer = pocketList.length >= 2;
+
+    // 1. Reparto del mes
+    var unassignedHtml = t.unassignedCents < 0
+      ? '<p class="text-base sm:text-lg font-extrabold text-rose-700 mt-0.5">Faltan ' + esc(Finance.formatCents(Math.abs(t.unassignedCents))) + '</p>'
+      : '<p class="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">' + esc(Finance.formatCents(t.unassignedCents)) + '</p>';
+
+    var unpocketedCardHtml = t.unpocketedExpenseCents > 0
+      ? (
+        '<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 min-w-0">' +
+          '<p class="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Gastos sin pocket</p>' +
+          '<p class="text-base sm:text-lg font-extrabold text-amber-900 mt-0.5">' + esc(Finance.formatCents(t.unpocketedExpenseCents)) + '</p>' +
+          '<p class="text-[11px] text-amber-700 mt-0.5">Asígnales un pocket</p>' +
+        '</div>'
+      )
+      : '';
+
+    var distGridCls = t.unpocketedExpenseCents > 0
+      ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5'
+      : 'grid grid-cols-1 sm:grid-cols-3 gap-2.5';
+
+    // 2. Barra de reparto
+    var splitBarHtml = '';
+    if (t.distributableIncomeCents <= 0) {
+      splitBarHtml = (
+        '<div data-testid="fin-pockets-split-bar" class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600">' +
+          'Registra tu nómina como ingreso sin pocket para ver el reparto.' +
+        '</div>'
+      );
+    } else {
+      var barDenom = Math.max(t.distributableIncomeCents, t.contributionsCents);
+      var segmentsHtml = '';
+      var legendHtml = '';
+      for (var s = 0; s < ledger.pockets.length; s++) {
+        var sp = ledger.pockets[s];
+        if (sp.contributionCents <= 0) continue;
+        var segPct = round2((sp.contributionCents / barDenom) * 100);
+        var segColor = getSeriesColor(sp.colorSlot);
+        segmentsHtml += '<div class="h-full rounded-xs" style="width:' + segPct + '%;background-color:' + segColor + '" title="' + esc(sp.label + ': ' + Finance.formatCents(sp.contributionCents)) + '"></div>';
+        legendHtml += (
+          '<span class="inline-flex items-center gap-1.5 text-xs text-slate-700">' +
+            '<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:' + segColor + '" aria-hidden="true"></span>' +
+            '<span class="font-semibold">' + esc(sp.label) + '</span>' +
+            '<span class="text-slate-500">' + esc(Finance.formatCents(sp.contributionCents)) + '</span>' +
+          '</span>'
+        );
+      }
+      if (t.unassignedCents > 0) {
+        var unPct = round2((t.unassignedCents / barDenom) * 100);
+        segmentsHtml += '<div class="h-full rounded-xs bg-slate-200" style="width:' + unPct + '%" title="' + esc('Sin asignar: ' + Finance.formatCents(t.unassignedCents)) + '"></div>';
+        legendHtml += (
+          '<span class="inline-flex items-center gap-1.5 text-xs text-slate-700">' +
+            '<span class="w-2.5 h-2.5 rounded-full shrink-0 bg-slate-200 border border-slate-300" aria-hidden="true"></span>' +
+            '<span class="font-semibold">Sin asignar</span>' +
+            '<span class="text-slate-500">' + esc(Finance.formatCents(t.unassignedCents)) + '</span>' +
+          '</span>'
+        );
+      }
+      splitBarHtml = (
+        '<div data-testid="fin-pockets-split-bar" class="space-y-2">' +
+          '<div class="w-full h-3.5 rounded-full bg-slate-100 overflow-hidden flex gap-0.5">' +
+            segmentsHtml +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">' +
+            legendHtml +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    // 3. Tarjetas de pocket
+    var cardsHtml = '';
+    for (var c = 0; c < ledger.pockets.length; c++) {
+      var pk = ledger.pockets[c];
+      var pkColor = getSeriesColor(pk.colorSlot);
+      var modeLabel = 'Rellena hasta el objetivo';
+      if (pk.mode === 'accumulate') {
+        modeLabel = 'Acumula';
+      } else if (pk.mode === 'sweep') {
+        var sweepTarget = pk.sweepTo && pocketMap[pk.sweepTo] ? pocketMap[pk.sweepTo].label : (pk.sweepTo || '');
+        modeLabel = 'Sobrante → ' + sweepTarget;
+      }
+
+      var isOverdrawn = pk.closingCents < 0;
+      var barPct = pk.availableCents > 0
+        ? Math.min(100, Math.max(0, round2((pk.spentCents / pk.availableCents) * 100)))
+        : (pk.spentCents > 0 ? 100 : 0);
+
+      var openingDetail = Finance.formatCents(pk.openingCents) +
+        (pk.sweptInCents !== 0 ? (' (incluye ' + Finance.formatCents(pk.sweptInCents) + ' de barrido)') : '');
+
+      var contribExtra = '';
+      if (pk.overridden) {
+        contribExtra += ' <span class="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">ajustada</span>';
+      }
+      if (pk.mode === 'topup' && pk.contributionCents !== pk.amountCents) {
+        contribExtra += ' <span class="text-slate-500">(objetivo ' + esc(Finance.formatCents(pk.amountCents)) + ')</span>';
+      }
+
+      var netTransfers = pk.transfersInCents - pk.transfersOutCents;
+
+      cardsHtml += (
+        '<article data-testid="fin-pocket-card" data-pocket-id="' + esc(pk.id) + '" class="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between gap-3 min-w-0">' +
+          '<div class="space-y-3">' +
+            '<div class="flex flex-wrap items-start justify-between gap-2">' +
+              '<div class="flex items-center gap-2 min-w-0">' +
+                '<span class="w-3 h-3 rounded-full shrink-0" style="background-color:' + pkColor + '" aria-hidden="true"></span>' +
+                '<h4 class="text-sm font-extrabold text-slate-900 truncate">' + esc(pk.label) + '</h4>' +
+              '</div>' +
+              '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-slate-700 border border-slate-200">' + esc(modeLabel) + '</span>' +
+            '</div>' +
+
+            '<div>' +
+              '<p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Disponible</p>' +
+              '<div class="flex flex-wrap items-baseline gap-2 mt-0.5">' +
+                '<p class="text-xl font-extrabold ' + (isOverdrawn ? 'text-rose-700' : 'text-slate-900') + '">' + esc(Finance.formatCents(pk.closingCents)) + '</p>' +
+                (isOverdrawn ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">En descubierto</span>' : '') +
+              '</div>' +
+            '</div>' +
+
+            '<div data-testid="fin-pocket-progress" class="space-y-1">' +
+              '<div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">' +
+                '<div class="h-full rounded-full" style="width:' + barPct + '%;background-color:' + pkColor + '"></div>' +
+              '</div>' +
+              '<p class="text-[11px] font-semibold text-slate-600">Gastado ' + esc(Finance.formatCents(pk.spentCents)) + ' de ' + esc(Finance.formatCents(pk.availableCents)) + '</p>' +
+            '</div>' +
+
+            '<div class="space-y-1 text-xs text-slate-600 pt-2 border-t border-slate-200/80">' +
+              '<div class="flex flex-wrap justify-between gap-1"><span>Arrastre del mes anterior</span><span class="font-semibold text-slate-800">' + esc(openingDetail) + '</span></div>' +
+              '<div class="flex flex-wrap justify-between gap-1"><span>Aportación del mes</span><span class="font-semibold text-slate-800">' + esc(Finance.formatCents(pk.contributionCents)) + contribExtra + '</span></div>' +
+              (pk.incomeCents !== 0 ? '<div class="flex flex-wrap justify-between gap-1"><span>Ingresos</span><span class="font-semibold text-emerald-700">+' + esc(Finance.formatCents(pk.incomeCents)) + '</span></div>' : '') +
+              ((pk.transfersInCents !== 0 || pk.transfersOutCents !== 0) ? '<div class="flex flex-wrap justify-between gap-1"><span>Transferencias</span><span class="font-semibold text-slate-800">' + esc((netTransfers > 0 ? '+' : '') + Finance.formatCents(netTransfers)) + '</span></div>' : '') +
+            '</div>' +
+          '</div>' +
+
+          '<div class="pt-2 border-t border-slate-200/80">' +
+            '<button type="button" data-testid="btn-fin-pocket-override" data-action="fin-open-pocket-override" data-pocket-id="' + esc(pk.id) + '" class="w-full px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-white hover:bg-indigo-50 border border-indigo-200 rounded-xl transition-colors">Ajustar aportación</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+
+    // 4. Previsión de cierre
+    var nextMonth = Finance.shiftMonth(viewMonth, 1);
+    var nextMonthAmounts = nextMonth ? Finance.getPocketAmounts(finState, nextMonth) : {};
+    var closingTitle = viewMonth >= todayMonth ? 'Previsión de cierre' : 'Cierre del mes';
+    var closingLinesHtml = '';
+    for (var cl = 0; cl < ledger.pockets.length; cl++) {
+      var cp = ledger.pockets[cl];
+      var lineText = '';
+      if (cp.next && cp.next.type === 'sweep') {
+        var toLabel = (cp.next.toPocketId && pocketMap[cp.next.toPocketId]) ? pocketMap[cp.next.toPocketId].label : (cp.next.toPocketId || '');
+        if (cp.next.amountCents >= 0) {
+          lineText = cp.label + ': sobran ' + Finance.formatCents(cp.next.amountCents) + ' → pasan a ' + toLabel;
+        } else {
+          lineText = cp.label + ': faltan ' + Finance.formatCents(Math.abs(cp.next.amountCents)) + ' → se restan de ' + toLabel;
+        }
+      } else if (cp.next && cp.next.type === 'carry') {
+        if (cp.mode === 'accumulate') {
+          lineText = cp.label + ': ' + Finance.formatCents(cp.next.carryCents) + ' acumulados';
+        } else {
+          var targetNext = Object.prototype.hasOwnProperty.call(nextMonthAmounts, cp.id) ? nextMonthAmounts[cp.id] : cp.amountCents;
+          if (cp.next.carryCents > 0) {
+            lineText = cp.label + ': sobran ' + Finance.formatCents(cp.next.carryCents) + ' → el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents) + ' en lugar de ' + Finance.formatCents(targetNext);
+          } else if (cp.next.carryCents < 0) {
+            lineText = cp.label + ': se cubren ' + Finance.formatCents(Math.abs(cp.next.carryCents)) + ' de descubierto → el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents);
+          } else {
+            lineText = cp.label + ': el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents);
+          }
+        }
+      }
+      if (lineText) {
+        closingLinesHtml += '<li class="text-xs text-slate-700 break-words">' + esc(lineText) + '</li>';
+      }
+    }
+
+    // 5. Transferencias del mes
+    var monthTransfers = [];
+    for (var ti = 0; ti < pocketsCfg.transfers.length; ti++) {
+      if (pocketsCfg.transfers[ti].date.slice(0, 7) === viewMonth) {
+        monthTransfers.push(pocketsCfg.transfers[ti]);
+      }
+    }
+    var transfersHtml = '';
+    if (monthTransfers.length > 0) {
+      var trRows = '';
+      for (var tj = 0; tj < monthTransfers.length; tj++) {
+        var tr = monthTransfers[tj];
+        var fromLabel = pocketMap[tr.fromPocketId] ? pocketMap[tr.fromPocketId].label : tr.fromPocketId;
+        var toLabelTr = pocketMap[tr.toPocketId] ? pocketMap[tr.toPocketId].label : tr.toPocketId;
+        trRows += (
+          '<div data-testid="fin-pocket-transfer-row" data-transfer-id="' + esc(tr.id) + '" class="flex flex-wrap items-center justify-between gap-2 py-2 border-t border-slate-100 first:border-t-0">' +
+            '<div class="min-w-0">' +
+              '<p class="text-xs font-bold text-slate-800 break-words">' + esc(fromLabel + ' → ' + toLabelTr) + ' · <span class="text-slate-500 font-semibold">' + esc(tr.date) + '</span></p>' +
+              (tr.note ? '<p class="text-xs text-slate-600 break-words">' + esc(tr.note) + '</p>' : '') +
+            '</div>' +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<span class="text-xs sm:text-sm font-extrabold text-slate-900">' + esc(Finance.formatCents(tr.amountCents)) + '</span>' +
+              '<button type="button" data-testid="btn-fin-delete-transfer" data-action="fin-delete-transfer" data-transfer-id="' + esc(tr.id) + '" class="px-2 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors">Borrar</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+      transfersHtml = (
+        '<div data-testid="fin-pocket-transfers" class="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-1.5">' +
+          '<h4 class="text-xs font-bold uppercase tracking-wide text-slate-500">Transferencias del mes</h4>' +
+          '<div class="bg-white rounded-xl border border-slate-200/80 px-3">' + trRows + '</div>' +
+        '</div>'
+      );
+    }
+
+    return (
+      '<section data-testid="fin-pockets-section" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4" aria-label="Pockets">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2">' +
+          '<h3 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">Pockets del mes</h3>' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<button type="button" data-testid="btn-fin-pockets-config" data-action="fin-open-pockets-config" class="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors">Configurar pockets</button>' +
+            '<button type="button" data-testid="btn-fin-pocket-transfer" data-action="fin-open-pocket-transfer"' + (canTransfer ? '' : ' disabled') + ' class="px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors ' + (canTransfer ? 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border-indigo-200' : 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed') + '">Mover dinero</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div data-testid="fin-pockets-distribution" class="' + distGridCls + '">' +
+          '<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 min-w-0">' +
+            '<p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Ingreso a repartir</p>' +
+            '<p class="text-base sm:text-lg font-extrabold text-emerald-700 mt-0.5">' + esc(Finance.formatCents(t.distributableIncomeCents)) + '</p>' +
+          '</div>' +
+          '<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 min-w-0">' +
+            '<p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Aportaciones a pockets</p>' +
+            '<p class="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">' + esc(Finance.formatCents(t.contributionsCents)) + '</p>' +
+          '</div>' +
+          '<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 min-w-0">' +
+            '<p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sin asignar</p>' +
+            unassignedHtml +
+          '</div>' +
+          unpocketedCardHtml +
+        '</div>' +
+
+        splitBarHtml +
+
+        '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">' +
+          cardsHtml +
+        '</div>' +
+
+        '<div data-testid="fin-pockets-closing" class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">' +
+          '<h4 class="text-xs font-bold uppercase tracking-wide text-slate-600">' + esc(closingTitle) + '</h4>' +
+          '<ul class="space-y-1">' + closingLinesHtml + '</ul>' +
+          '<p class="text-xs sm:text-sm font-extrabold text-slate-900 pt-2 border-t border-slate-200">Total a aportar el mes que viene: ' + esc(Finance.formatCents(t.nextContributionsCents)) + '</p>' +
+        '</div>' +
+
+        transfersHtml +
+      '</section>'
+    );
   }
 
   function renderKpiStrip(summary, isCurrentMonth, Finance, esc) {
@@ -25072,11 +27058,18 @@
     );
   }
 
-  function renderTransactionsSection(txList, allCategories, catMap, finUi, Finance, esc) {
+  function renderTransactionsSection(txList, allCategories, catMap, finState, finUi, Finance, esc) {
     var filterType = (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : 'all';
     var filterCategory = typeof finUi.filterCategory === 'string' && finUi.filterCategory ? finUi.filterCategory : 'all';
+    var filterPocket = typeof finUi.filterPocket === 'string' && finUi.filterPocket ? finUi.filterPocket : 'all';
     var searchVal = typeof finUi.search === 'string' ? finUi.search : '';
     var confirmDeleteId = typeof finUi.confirmDeleteId === 'string' ? finUi.confirmDeleteId : null;
+
+    var pocketList = (finState && finState.pockets && Array.isArray(finState.pockets.list)) ? finState.pockets.list : [];
+    var pocketMap = {};
+    for (var pi = 0; pi < pocketList.length; pi++) {
+      pocketMap[pocketList[pi].id] = pocketList[pi];
+    }
 
     var catOptionsHtml = '<option value="all"' + (filterCategory === 'all' ? ' selected' : '') + '>Todas las categorías</option>';
     for (var c = 0; c < allCategories.length; c++) {
@@ -25085,9 +27078,15 @@
       catOptionsHtml += '<option value="' + esc(cat.id) + '"' + (filterCategory === cat.id ? ' selected' : '') + '>' + esc(cat.label) + '</option>';
     }
 
+    var pocketOptionsHtml = '<option value="all"' + (filterPocket === 'all' ? ' selected' : '') + '>Todos los pockets</option>' +
+      '<option value="none"' + (filterPocket === 'none' ? ' selected' : '') + '>Sin pocket</option>';
+    for (var po = 0; po < pocketList.length; po++) {
+      pocketOptionsHtml += '<option value="' + esc(pocketList[po].id) + '"' + (filterPocket === pocketList[po].id ? ' selected' : '') + '>' + esc(pocketList[po].label) + '</option>';
+    }
+
     var bodyHtml = '';
     if (txList.length === 0) {
-      var hasFilters = filterType !== 'all' || filterCategory !== 'all' || Boolean(searchVal.trim());
+      var hasFilters = filterType !== 'all' || filterCategory !== 'all' || filterPocket !== 'all' || Boolean(searchVal.trim());
       bodyHtml = (
         '<div data-testid="fin-empty-state" class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center space-y-2">' +
           '<p class="text-sm sm:text-base font-bold text-slate-800">' +
@@ -25153,6 +27152,16 @@
             )
             : '';
 
+          var itemPocket = item.pocketId ? pocketMap[item.pocketId] : null;
+          var pocketBadgeHtml = itemPocket
+            ? (
+              '<span data-testid="fin-tx-pocket-badge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">' +
+                '<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color:' + getSeriesColor(itemPocket.colorSlot) + '" aria-hidden="true"></span>' +
+                '<span>' + esc(itemPocket.label) + '</span>' +
+              '</span>'
+            )
+            : '';
+
           rowsHtml += (
             '<div data-testid="fin-tx-row" data-tx-id="' + esc(item.id) + '" class="py-2.5 border-t border-slate-100 first:border-t-0">' +
               '<div class="flex flex-wrap items-center justify-between gap-2">' +
@@ -25161,6 +27170,7 @@
                   '<div class="min-w-0">' +
                     '<div class="flex flex-wrap items-center gap-1.5">' +
                       '<span class="text-xs sm:text-sm font-bold text-slate-800">' + esc(itemCatLabel) + '</span>' +
+                      pocketBadgeHtml +
                       (item.recurring ? '<span class="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">Recurrente</span>' : '') +
                     '</div>' +
                     (item.note ? '<p class="text-xs text-slate-600 break-words mt-0.5">' + esc(item.note) + '</p>' : '') +
@@ -25200,7 +27210,10 @@
             '<select data-testid="fin-filter-category" data-action="fin-filter-category" aria-label="Filtrar por categoría" class="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
               catOptionsHtml +
             '</select>' +
-            '<input id="fin-search-input" type="search" data-testid="fin-search-input" data-action="fin-search" value="' + esc(searchVal) + '" placeholder="Buscar nota o categoría..." aria-label="Buscar movimientos" class="px-3 py-2 text-xs sm:text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[180px]" />' +
+            '<select id="fin-filter-pocket" data-testid="fin-filter-pocket" data-action="fin-filter-pocket" aria-label="Filtrar por pocket" class="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+              pocketOptionsHtml +
+            '</select>' +
+            '<input id="fin-search-input" type="search" data-testid="fin-search-input" data-action="fin-search" value="' + esc(searchVal) + '" placeholder="Buscar nota o categoría..." aria-label="Buscar movimientos" class="px-3 py-2 text-xs sm:text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[160px] flex-1 sm:flex-none" />' +
           '</div>' +
         '</div>' +
         bodyHtml +
@@ -25240,6 +27253,7 @@
       month: viewMonth,
       type: (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : undefined,
       categoryId: (typeof finUi.filterCategory === 'string' && finUi.filterCategory !== 'all') ? finUi.filterCategory : undefined,
+      pocketId: (typeof finUi.filterPocket === 'string' && finUi.filterPocket !== 'all') ? finUi.filterPocket : undefined,
       search: typeof finUi.search === 'string' ? finUi.search : ''
     });
 
@@ -25264,6 +27278,7 @@
             '<button type="button" data-testid="btn-fin-copy-csv" data-action="fin-copy-csv" class="px-3.5 py-2 text-xs sm:text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-colors ml-auto">Copiar CSV del mes</button>' +
           '</div>' +
         '</div>' +
+        renderPocketsSection(finState, viewMonth, todayIso, Finance, esc) +
         renderKpiStrip(summary, isCurrentMonth, Finance, esc) +
         renderPendingRecurringBanner(summary.pendingRecurring, catMap, Finance, esc) +
         '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
@@ -25271,7 +27286,7 @@
           renderBudgetsCard(summary.byCategory, Finance, esc) +
         '</div>' +
         renderTrendCard(trend, Finance, esc) +
-        renderTransactionsSection(txList, allCategories, catMap, finUi, Finance, esc) +
+        renderTransactionsSection(txList, allCategories, catMap, finState, finUi, Finance, esc) +
       '</section>'
     );
   }
@@ -25284,6 +27299,29 @@
     var catOptions = '';
     for (var i = 0; i < cats.length; i++) {
       catOptions += '<option value="' + esc(cats[i].id) + '"' + (selectedCat === cats[i].id ? ' selected' : '') + '>' + esc(cats[i].label) + '</option>';
+    }
+
+    var pocketFieldHtml = '';
+    if (finState && finState.pockets && finState.pockets.startMonth !== null) {
+      var pocketList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
+      var selectedPocket = typeof modalState.pocketId === 'string'
+        ? modalState.pocketId
+        : defaultPocketForTxType(finState, txType);
+      var pocketOpts = '<option value=""' + (selectedPocket === '' ? ' selected' : '') + '>Sin pocket</option>';
+      for (var p = 0; p < pocketList.length; p++) {
+        pocketOpts += '<option value="' + esc(pocketList[p].id) + '"' + (selectedPocket === pocketList[p].id ? ' selected' : '') + '>' + esc(pocketList[p].label) + '</option>';
+      }
+      pocketFieldHtml = (
+        '<label for="fin-pocket-select" class="block">' +
+          '<span class="block text-xs font-bold text-slate-700 mb-1">Pocket</span>' +
+          '<select id="fin-pocket-select" data-testid="fin-pocket-select" data-action="fin-field" data-field="pocketId" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+            pocketOpts +
+          '</select>' +
+          (txType === 'ingreso'
+            ? '<p class="text-[11px] text-slate-500 mt-1">Sin pocket = ingreso a repartir (p. ej., la nómina)</p>'
+            : '') +
+        '</label>'
+      );
     }
 
     return (
@@ -25311,6 +27349,8 @@
           '</select>' +
         '</label>' +
 
+        pocketFieldHtml +
+
         '<label for="fin-note-input" class="block">' +
           '<span class="block text-xs font-bold text-slate-700 mb-1">Nota (opcional)</span>' +
           '<input id="fin-note-input" type="text" maxlength="200" data-testid="fin-note-input" data-action="fin-field" data-field="note" value="' + esc(modalState.note || '') + '" placeholder="Ej.: Compra semanal supermercado" class="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
@@ -25319,6 +27359,189 @@
         '<label class="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">' +
           '<input type="checkbox" data-testid="fin-recurring-checkbox" data-action="fin-field" data-field="recurring" class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"' + (modalState.recurring ? ' checked' : '') + ' />' +
           '<span class="text-xs sm:text-sm font-medium text-slate-700">Repetir cada mes (plantilla recurrente)</span>' +
+        '</label>' +
+      '</div>'
+    );
+  }
+
+  function renderPocketsConfigModalBody(modalState, esc) {
+    var isInitial = Boolean(modalState.isInitial);
+    var rows = Array.isArray(modalState.rows) ? modalState.rows : [];
+    var activeCount = 0;
+    var nonSweepTargets = [];
+    for (var i = 0; i < rows.length; i++) {
+      if (!rows[i] || rows[i].removed) continue;
+      activeCount++;
+      if (rows[i].mode !== 'sweep') {
+        nonSweepTargets.push({
+          key: rows[i].id || rows[i].tempKey || ('row_' + i),
+          label: rows[i].label || 'Sin nombre'
+        });
+      }
+    }
+
+    var headerHtml = isInitial
+      ? (
+        '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">' +
+          '<label for="fin-pockets-start-month" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Empieza en</span>' +
+            '<input id="fin-pockets-start-month" type="month" data-testid="fin-pockets-start-month" data-action="fin-field" data-field="startMonth" value="' + esc(modalState.startMonth || '') + '" class="w-full sm:w-56 px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>' +
+          '<p class="text-[11px] text-slate-500">Define tus pockets, cuánto aportas al mes a cada uno y el saldo actual con el que arrancas.</p>' +
+        '</div>'
+      )
+      : (
+        '<p data-testid="fin-pockets-effective-note" class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">' +
+          'Los importes se aplican desde <strong class="font-bold text-slate-900">' + esc(formatMonthLabelES(modalState.effectiveMonth || '')) + '</strong>; los meses anteriores no cambian.' +
+        '</p>'
+      );
+
+    var rowsHtml = '';
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r];
+      if (!row || row.removed) continue;
+      var rowKey = row.id || row.tempKey || ('row_' + r);
+      var mode = row.mode || 'topup';
+
+      var sweepSelectHtml = '';
+      if (mode === 'sweep') {
+        var targetOpts = '';
+        var targetCount = 0;
+        for (var t = 0; t < nonSweepTargets.length; t++) {
+          if (nonSweepTargets[t].key === rowKey) continue;
+          targetCount++;
+          var isSelectedTarget = row.sweepTo === nonSweepTargets[t].key;
+          targetOpts += '<option value="' + esc(nonSweepTargets[t].key) + '"' + (isSelectedTarget ? ' selected' : '') + '>' + esc(nonSweepTargets[t].label) + '</option>';
+        }
+        if (targetCount === 0) {
+          targetOpts = '<option value="">Sin destinos disponibles</option>';
+        }
+        sweepSelectHtml = (
+          '<label class="block">' +
+            '<span class="block text-[11px] font-bold text-slate-600 mb-1">Destino</span>' +
+            '<select data-testid="fin-pk-sweep-to-' + r + '" data-action="fin-pocket-row-field" data-field="pk-sweep-to" data-pocket-index="' + r + '" aria-label="Destino del sobrante" class="w-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+              targetOpts +
+            '</select>' +
+          '</label>'
+        );
+      }
+
+      var initialBalanceHtml = isInitial
+        ? (
+          '<label class="block">' +
+            '<span class="block text-[11px] font-bold text-slate-600 mb-1">Saldo actual (€)</span>' +
+            '<input type="text" inputmode="decimal" data-testid="fin-pk-initial-' + r + '" data-action="fin-pocket-row-field" data-field="pk-initial" data-pocket-index="' + r + '" value="' + esc(row.initialBalance || '') + '" placeholder="0,00" class="w-full px-2.5 py-1.5 text-xs font-semibold text-right text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>'
+        )
+        : '';
+
+      var gridColsCls = isInitial
+        ? (mode === 'sweep' ? 'lg:grid-cols-4' : 'lg:grid-cols-3')
+        : (mode === 'sweep' ? 'lg:grid-cols-3' : 'lg:grid-cols-2');
+
+      rowsHtml += (
+        '<div data-testid="fin-pocket-config-row" data-pocket-index="' + r + '" class="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">' +
+          '<div class="flex items-center gap-2">' +
+            '<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:' + getSeriesColor(row.colorSlot) + '" aria-hidden="true"></span>' +
+            '<input type="text" maxlength="40" data-testid="fin-pk-label-' + r + '" data-action="fin-pocket-row-field" data-field="pk-label" data-pocket-index="' + r + '" value="' + esc(row.label || '') + '" placeholder="Nombre del pocket" aria-label="Nombre del pocket" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs sm:text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '<button type="button" data-testid="btn-fin-pocket-remove" data-action="fin-pocket-remove" data-pocket-index="' + r + '" class="px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors shrink-0">Quitar</button>' +
+          '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 ' + gridColsCls + ' gap-2">' +
+            '<label class="block">' +
+              '<span class="block text-[11px] font-bold text-slate-600 mb-1">Modo</span>' +
+              '<select data-testid="fin-pk-mode-' + r + '" data-action="fin-pocket-row-field" data-field="pk-mode" data-pocket-index="' + r + '" aria-label="Modo del pocket" class="w-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+                '<option value="topup"' + (mode === 'topup' ? ' selected' : '') + '>Rellena hasta el objetivo</option>' +
+                '<option value="accumulate"' + (mode === 'accumulate' ? ' selected' : '') + '>Acumula</option>' +
+                '<option value="sweep"' + (mode === 'sweep' ? ' selected' : '') + '>Sobrante a otro pocket</option>' +
+              '</select>' +
+            '</label>' +
+            sweepSelectHtml +
+            '<label class="block">' +
+              '<span class="block text-[11px] font-bold text-slate-600 mb-1">Importe mensual (€)</span>' +
+              '<input type="text" inputmode="decimal" data-testid="fin-pk-amount-' + r + '" data-action="fin-pocket-row-field" data-field="pk-amount" data-pocket-index="' + r + '" value="' + esc(row.amount || '') + '" placeholder="0,00" class="w-full px-2.5 py-1.5 text-xs font-semibold text-right text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+            '</label>' +
+            initialBalanceHtml +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    var canAdd = activeCount < 12;
+    return (
+      '<div class="space-y-3">' +
+        headerHtml +
+        '<div class="max-h-80 overflow-y-auto space-y-2.5 pr-1">' +
+          (rowsHtml || '<p class="text-xs text-slate-500 py-3 text-center">No hay pockets activos. Añade al menos uno.</p>') +
+        '</div>' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 pt-1">' +
+          '<button type="button" data-testid="btn-fin-pocket-add" data-action="fin-pocket-add"' + (canAdd ? '' : ' disabled') + ' class="px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ' + (canAdd ? 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border-indigo-200' : 'text-slate-400 bg-slate-100 border-slate-200 cursor-not-allowed') + '">+ Añadir pocket</button>' +
+          '<span class="text-[11px] text-slate-500">' + activeCount + ' / 12 pockets</span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderPocketTransferModalBody(modalState, finState, esc) {
+    var list = (finState && finState.pockets && Array.isArray(finState.pockets.list)) ? finState.pockets.list : [];
+    var fromId = modalState.fromPocketId || (list[0] ? list[0].id : '');
+    var toId = modalState.toPocketId || (list[1] ? list[1].id : '');
+
+    var fromOpts = '';
+    var toOpts = '';
+    for (var i = 0; i < list.length; i++) {
+      fromOpts += '<option value="' + esc(list[i].id) + '"' + (fromId === list[i].id ? ' selected' : '') + '>' + esc(list[i].label) + '</option>';
+      toOpts += '<option value="' + esc(list[i].id) + '"' + (toId === list[i].id ? ' selected' : '') + '>' + esc(list[i].label) + '</option>';
+    }
+
+    return (
+      '<div class="space-y-4">' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+          '<label for="fin-transfer-from" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Desde</span>' +
+            '<select id="fin-transfer-from" data-testid="fin-transfer-from" data-action="fin-field" data-field="fromPocketId" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+              fromOpts +
+            '</select>' +
+          '</label>' +
+          '<label for="fin-transfer-to" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Hacia</span>' +
+            '<select id="fin-transfer-to" data-testid="fin-transfer-to" data-action="fin-field" data-field="toPocketId" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">' +
+              toOpts +
+            '</select>' +
+          '</label>' +
+        '</div>' +
+
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">' +
+          '<label for="fin-transfer-amount" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Importe (€)</span>' +
+            '<input id="fin-transfer-amount" type="text" inputmode="decimal" data-testid="fin-transfer-amount" data-action="fin-field" data-field="amount" value="' + esc(modalState.amount || '') + '" placeholder="Ej.: 100,00" class="w-full px-3 py-2 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>' +
+          '<label for="fin-transfer-date" class="block">' +
+            '<span class="block text-xs font-bold text-slate-700 mb-1">Fecha</span>' +
+            '<input id="fin-transfer-date" type="date" data-testid="fin-transfer-date" data-action="fin-field" data-field="date" value="' + esc(modalState.date || '') + '" class="w-full px-3 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '</label>' +
+        '</div>' +
+
+        '<label for="fin-transfer-note" class="block">' +
+          '<span class="block text-xs font-bold text-slate-700 mb-1">Nota (opcional)</span>' +
+          '<input id="fin-transfer-note" type="text" maxlength="200" data-testid="fin-transfer-note" data-action="fin-field" data-field="note" value="' + esc(modalState.note || '') + '" placeholder="Ej.: Refuerzo de viajes" class="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+        '</label>' +
+      '</div>'
+    );
+  }
+
+  function renderPocketOverrideModalBody(modalState, Finance, esc) {
+    var calcCents = Number.isInteger(modalState.calculatedCents) ? modalState.calculatedCents : 0;
+    return (
+      '<div class="space-y-4">' +
+        '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">' +
+          '<p class="text-sm font-bold text-slate-900">' + esc(modalState.pocketLabel || modalState.pocketId || '') + '</p>' +
+          '<p class="text-xs text-slate-600">Aportación calculada para ' + esc(formatMonthLabelES(modalState.month || '')) + ': <strong class="font-bold text-slate-900">' + esc(Finance.formatCents(calcCents)) + '</strong></p>' +
+        '</div>' +
+
+        '<label for="fin-override-amount" class="block">' +
+          '<span class="block text-xs font-bold text-slate-700 mb-1">Aportación ajustada (€)</span>' +
+          '<input id="fin-override-amount" type="text" inputmode="decimal" data-testid="fin-override-amount" data-action="fin-field" data-field="amount" value="' + esc(modalState.amount || '') + '" placeholder="Ej.: 150,00 o 0" class="w-full px-3 py-2 text-sm font-bold text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+          '<p class="text-[11px] text-slate-500 mt-1">Este ajuste se aplica solo a este mes. Puedes escribir 0 para no aportar.</p>' +
         '</label>' +
       '</div>'
     );
@@ -25429,6 +27652,8 @@
     var saveAction = 'fin-save-tx';
     var saveLabel = 'Guardar';
     var bodyHtml = '';
+    var maxWidthCls = 'max-w-lg';
+    var extraFooterHtml = '';
 
     if (kind === 'budgets') {
       title = 'Presupuestos mensuales';
@@ -25440,6 +27665,25 @@
       saveAction = 'fin-save-category';
       saveLabel = 'Crear categoría';
       bodyHtml = renderCategoryModalBody(modalState, finState, esc);
+    } else if (kind === 'pockets-config') {
+      title = modalState.isInitial ? 'Configurar pockets' : 'Editar pockets';
+      saveAction = 'fin-save-pockets';
+      saveLabel = 'Guardar pockets';
+      maxWidthCls = 'max-w-2xl';
+      bodyHtml = renderPocketsConfigModalBody(modalState, esc);
+    } else if (kind === 'pocket-transfer') {
+      title = 'Mover dinero entre pockets';
+      saveAction = 'fin-save-pocket-transfer';
+      saveLabel = 'Guardar transferencia';
+      bodyHtml = renderPocketTransferModalBody(modalState, finState, esc);
+    } else if (kind === 'pocket-override') {
+      title = 'Ajustar aportación';
+      saveAction = 'fin-save-pocket-override';
+      saveLabel = 'Guardar ajuste';
+      bodyHtml = renderPocketOverrideModalBody(modalState, Finance, esc);
+      if (modalState.hasOverride) {
+        extraFooterHtml = '<button type="button" data-testid="btn-fin-pocket-override-clear" data-action="fin-clear-pocket-override" class="px-3.5 py-2 text-sm font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors mr-auto">Quitar ajuste</button>';
+      }
     } else {
       title = modalState.txId ? 'Editar movimiento' : 'Nuevo movimiento';
       saveAction = 'fin-save-tx';
@@ -25449,7 +27693,7 @@
 
     return (
       '<div data-testid="fin-modal" data-modal-kind="' + esc(kind) + '" role="dialog" aria-modal="true" aria-labelledby="fin-modal-title" data-modal-backdrop="finanzas" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs overflow-y-auto">' +
-        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl max-w-lg w-full p-5 sm:p-6 my-auto animate-fade-in max-h-[90vh] overflow-y-auto">' +
+        '<div class="bg-white rounded-2xl border border-[#E2E8F0] shadow-xl ' + maxWidthCls + ' w-full p-5 sm:p-6 my-auto animate-fade-in max-h-[90vh] overflow-y-auto">' +
           '<div class="flex items-start justify-between gap-3 mb-4">' +
             '<h3 id="fin-modal-title" class="text-base sm:text-lg font-extrabold text-slate-900">' + esc(title) + '</h3>' +
             '<button type="button" data-action="fin-cancel" aria-label="Cerrar" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">' +
@@ -25463,7 +27707,8 @@
             esc(modalState.error || '') +
           '</div>' +
 
-          '<div class="flex items-center justify-end gap-2 mt-5 pt-4 border-t border-slate-100">' +
+          '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 border-t border-slate-100">' +
+            extraFooterHtml +
             '<button type="button" data-testid="btn-fin-cancel" data-action="fin-cancel" class="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">Cancelar</button>' +
             '<button type="button" data-testid="btn-fin-save" data-action="' + saveAction + '" class="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors">' + esc(saveLabel) + '</button>' +
           '</div>' +
@@ -25513,7 +27758,8 @@
         transactions: finState.transactions,
         budgets: finState.budgets,
         customCategories: finState.customCategories,
-        viewMonth: targetMonth
+        viewMonth: targetMonth,
+        pockets: finState.pockets
       });
       commitFinanceState(ctx, state, nextMonthState);
       return true;
@@ -25531,6 +27777,8 @@
         amount: '',
         date: defaultDate,
         categoryId: gastoCats[0] ? gastoCats[0].id : 'otros_gastos',
+        pocketId: defaultPocketForTxType(finState, 'gasto'),
+        pocketTouched: false,
         note: '',
         recurring: false,
         error: ''
@@ -25558,6 +27806,8 @@
         amount: formatCentsInput(existingTx.amountCents),
         date: existingTx.date,
         categoryId: existingTx.categoryId,
+        pocketId: existingTx.pocketId || '',
+        pocketTouched: true,
         note: existingTx.note || '',
         recurring: Boolean(existingTx.recurring),
         error: ''
@@ -25605,6 +27855,9 @@
       if (!stillValid) {
         fui.modal.categoryId = validCats[0] ? validCats[0].id : (newType === 'ingreso' ? 'otros_ingresos' : 'otros_gastos');
       }
+      if (!fui.modal.pocketTouched) {
+        fui.modal.pocketId = defaultPocketForTxType(finState, newType);
+      }
       fui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
@@ -25645,6 +27898,7 @@
           type: m.type,
           amountCents: amountCents,
           categoryId: m.categoryId,
+          pocketId: m.pocketId ? m.pocketId : null,
           note: m.note,
           recurring: Boolean(m.recurring)
         }, getNowIso(ctx));
@@ -25790,10 +28044,349 @@
       return true;
     }
 
+    if (action === 'fin-open-pockets-config') {
+      var isInitial = finState.pockets.startMonth === null;
+      var curAmounts = Finance.getPocketAmounts(finState, viewMonth);
+      var initBals = finState.pockets.initialBalances || {};
+      var pkList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
+      var configRows = [];
+      for (var pi = 0; pi < pkList.length; pi++) {
+        var pkItem = pkList[pi];
+        var initVal = Object.prototype.hasOwnProperty.call(initBals, pkItem.id) ? initBals[pkItem.id] : 0;
+        configRows.push({
+          id: pkItem.id,
+          tempKey: pkItem.id,
+          label: pkItem.label,
+          mode: pkItem.mode,
+          sweepTo: pkItem.sweepTo || '',
+          colorSlot: pkItem.colorSlot,
+          amount: curAmounts[pkItem.id] ? formatCentsInput(curAmounts[pkItem.id]) : '',
+          initialBalance: initVal !== 0 ? formatSignedCentsInput(initVal) : '',
+          removed: false
+        });
+      }
+      fui.confirmDeleteId = null;
+      fui.modal = {
+        open: true,
+        kind: 'pockets-config',
+        isInitial: isInitial,
+        startMonth: finState.pockets.startMonth || viewMonth,
+        effectiveMonth: viewMonth,
+        rows: configRows,
+        nextTempSeq: 1,
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-pocket-add') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
+      var addRows = Array.isArray(fui.modal.rows) ? fui.modal.rows : [];
+      var activeNow = 0;
+      for (var ai = 0; ai < addRows.length; ai++) {
+        if (addRows[ai] && !addRows[ai].removed) activeNow++;
+      }
+      if (activeNow >= 12) return true;
+      var seq = Number(fui.modal.nextTempSeq) || 1;
+      fui.modal.nextTempSeq = seq + 1;
+      addRows.push({
+        id: null,
+        tempKey: 'tmp_' + seq,
+        label: '',
+        mode: 'topup',
+        sweepTo: '',
+        colorSlot: (activeNow % 8) + 1,
+        amount: '',
+        initialBalance: '',
+        removed: false
+      });
+      fui.modal.rows = addRows;
+      fui.modal.error = '';
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-pocket-remove') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
+      var remIdx = Number(getAttr(el, 'pocketIndex', 'data-pocket-index'));
+      if (Array.isArray(fui.modal.rows) && Number.isInteger(remIdx) && remIdx >= 0 && remIdx < fui.modal.rows.length) {
+        fui.modal.rows[remIdx].removed = true;
+        fui.modal.error = '';
+      }
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-save-pockets') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
+      var mp = fui.modal;
+      var cfgRows = Array.isArray(mp.rows) ? mp.rows : [];
+      var workingPk = finState;
+
+      try {
+        // 1. Deletions via deletePocket
+        for (var di = 0; di < cfgRows.length; di++) {
+          var dRow = cfgRows[di];
+          if (dRow && dRow.removed && dRow.id) {
+            workingPk = Finance.deletePocket(workingPk, dRow.id);
+          }
+        }
+
+        var activeRows = [];
+        for (var ri = 0; ri < cfgRows.length; ri++) {
+          if (cfgRows[ri] && !cfgRows[ri].removed) {
+            activeRows.push(cfgRows[ri]);
+          }
+        }
+        if (activeRows.length === 0) {
+          throw new Error('Debe haber al menos un pocket configurado.');
+        }
+
+        // Resolve deterministic IDs and parse amounts/initialBalances
+        var usedPkIds = {};
+        for (var ui = 0; ui < workingPk.pockets.list.length; ui++) {
+          usedPkIds[workingPk.pockets.list[ui].id] = true;
+        }
+        var keyToFinalId = {};
+        var prepared = [];
+        for (var ar = 0; ar < activeRows.length; ar++) {
+          var rowObj = activeRows[ar];
+          var trimmedLabel = typeof rowObj.label === 'string' ? rowObj.label.trim() : '';
+          if (!trimmedLabel) {
+            throw new Error('Escribe un nombre para cada pocket.');
+          }
+          var parsedAmount = parseNonNegEurosToCents(rowObj.amount, Finance);
+          if (parsedAmount === null) {
+            throw new Error('Importe mensual no válido en «' + trimmedLabel + '».');
+          }
+          var parsedInitial = 0;
+          if (mp.isInitial) {
+            parsedInitial = parseSignedEurosToCents(rowObj.initialBalance, Finance);
+            if (parsedInitial === null) {
+              throw new Error('Saldo actual no válido en «' + trimmedLabel + '».');
+            }
+          }
+
+          var finalId = rowObj.id;
+          if (!finalId) {
+            var baseSlug = slugifyPocketId(trimmedLabel);
+            var cand = baseSlug;
+            var suf = 2;
+            while (usedPkIds[cand]) {
+              var sufStr = '_' + suf;
+              cand = baseSlug.slice(0, 40 - sufStr.length) + sufStr;
+              suf++;
+            }
+            usedPkIds[cand] = true;
+            finalId = cand;
+          }
+          var mapKey = rowObj.id || rowObj.tempKey;
+          if (mapKey) keyToFinalId[mapKey] = finalId;
+
+          prepared.push({
+            id: finalId,
+            label: trimmedLabel,
+            mode: rowObj.mode || 'topup',
+            sweepToRaw: rowObj.sweepTo || '',
+            colorSlot: rowObj.colorSlot,
+            amountCents: parsedAmount,
+            initialBalanceCents: parsedInitial
+          });
+        }
+
+        // 2. upsertPocket for non-sweep pockets
+        for (var ns = 0; ns < prepared.length; ns++) {
+          if (prepared[ns].mode !== 'sweep') {
+            workingPk = Finance.upsertPocket(workingPk, {
+              id: prepared[ns].id,
+              label: prepared[ns].label,
+              mode: prepared[ns].mode,
+              colorSlot: prepared[ns].colorSlot,
+              sweepTo: null
+            });
+          }
+        }
+
+        // 3. upsertPocket for sweep pockets
+        for (var sw = 0; sw < prepared.length; sw++) {
+          if (prepared[sw].mode === 'sweep') {
+            var resolvedTarget = keyToFinalId[prepared[sw].sweepToRaw] || prepared[sw].sweepToRaw || '';
+            workingPk = Finance.upsertPocket(workingPk, {
+              id: prepared[sw].id,
+              label: prepared[sw].label,
+              mode: 'sweep',
+              colorSlot: prepared[sw].colorSlot,
+              sweepTo: resolvedTarget
+            });
+          }
+        }
+
+        // 4. Amounts (setupPockets on initial setup, setPocketAmounts on edit)
+        var amountsMap = {};
+        var initMap = {};
+        for (var am = 0; am < prepared.length; am++) {
+          amountsMap[prepared[am].id] = prepared[am].amountCents;
+          if (mp.isInitial) {
+            initMap[prepared[am].id] = prepared[am].initialBalanceCents;
+          }
+        }
+
+        if (mp.isInitial) {
+          workingPk = Finance.setupPockets(workingPk, {
+            startMonth: mp.startMonth,
+            amounts: amountsMap,
+            initialBalances: initMap
+          });
+        } else {
+          workingPk = Finance.setPocketAmounts(workingPk, viewMonth, amountsMap);
+        }
+      } catch (err) {
+        mp.error = (err && err.message) ? String(err.message) : 'No se pudieron guardar los pockets.';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+
+      fui.modal = null;
+      commitFinanceState(ctx, state, workingPk);
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      if (typeof ctx.showToast === 'function') ctx.showToast('Pockets guardados');
+      return true;
+    }
+
+    if (action === 'fin-open-pocket-transfer') {
+      var trList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
+      if (trList.length < 2) return true;
+      var trDefaultDate = (viewMonth === todayMonth) ? todayIso : (viewMonth + '-01');
+      fui.confirmDeleteId = null;
+      fui.modal = {
+        open: true,
+        kind: 'pocket-transfer',
+        fromPocketId: trList[0].id,
+        toPocketId: trList[1].id,
+        amount: '',
+        date: trDefaultDate,
+        note: '',
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-save-pocket-transfer') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pocket-transfer') return true;
+      var mt = fui.modal;
+      var trAmountCents = Finance.parseAmountToCents(mt.amount);
+      if (trAmountCents === null) {
+        mt.error = 'Introduce un importe válido mayor que cero (p. ej. 50,00).';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+      var nextAfterTr;
+      try {
+        nextAfterTr = Finance.upsertPocketTransfer(finState, {
+          date: mt.date,
+          fromPocketId: mt.fromPocketId,
+          toPocketId: mt.toPocketId,
+          amountCents: trAmountCents,
+          note: mt.note
+        }, getNowIso(ctx));
+      } catch (err) {
+        mt.error = (err && err.message) ? String(err.message) : 'No se pudo guardar la transferencia.';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+      fui.modal = null;
+      commitFinanceState(ctx, state, nextAfterTr);
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      if (typeof ctx.showToast === 'function') ctx.showToast('Transferencia guardada');
+      return true;
+    }
+
+    if (action === 'fin-delete-transfer') {
+      var delTrId = getAttr(el, 'transferId', 'data-transfer-id');
+      if (!delTrId) return true;
+      var nextAfterDelTr = Finance.deletePocketTransfer(finState, delTrId);
+      commitFinanceState(ctx, state, nextAfterDelTr);
+      if (typeof ctx.showToast === 'function') ctx.showToast('Transferencia eliminada');
+      return true;
+    }
+
+    if (action === 'fin-open-pocket-override') {
+      var ovPid = getAttr(el, 'pocketId', 'data-pocket-id');
+      var ovLedger = Finance.getPocketsLedger(finState, viewMonth, todayIso);
+      var ovEntry = null;
+      for (var oi = 0; oi < ovLedger.pockets.length; oi++) {
+        if (ovLedger.pockets[oi].id === ovPid) {
+          ovEntry = ovLedger.pockets[oi];
+          break;
+        }
+      }
+      if (!ovEntry) return true;
+      fui.confirmDeleteId = null;
+      fui.modal = {
+        open: true,
+        kind: 'pocket-override',
+        pocketId: ovEntry.id,
+        pocketLabel: ovEntry.label,
+        month: viewMonth,
+        calculatedCents: ovEntry.calculatedContributionCents,
+        hasOverride: Boolean(ovEntry.overridden),
+        amount: formatSignedCentsInput(ovEntry.contributionCents),
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-save-pocket-override') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pocket-override') return true;
+      var mo = fui.modal;
+      var rawOv = typeof mo.amount === 'string' ? mo.amount.trim() : '';
+      var ovCents = rawOv ? parseNonNegEurosToCents(rawOv, Finance) : null;
+      if (ovCents === null) {
+        mo.error = 'Introduce un importe válido mayor o igual que cero (p. ej. 150,00 o 0).';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+      var nextAfterOv;
+      try {
+        nextAfterOv = Finance.setPocketOverride(finState, mo.month || viewMonth, mo.pocketId, ovCents);
+      } catch (err) {
+        mo.error = (err && err.message) ? String(err.message) : 'No se pudo guardar el ajuste.';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+      fui.modal = null;
+      commitFinanceState(ctx, state, nextAfterOv);
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      if (typeof ctx.showToast === 'function') ctx.showToast('Aportación ajustada');
+      return true;
+    }
+
+    if (action === 'fin-clear-pocket-override') {
+      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pocket-override') return true;
+      var moc = fui.modal;
+      var nextAfterClearOv;
+      try {
+        nextAfterClearOv = Finance.setPocketOverride(finState, moc.month || viewMonth, moc.pocketId, null);
+      } catch (err) {
+        moc.error = (err && err.message) ? String(err.message) : 'No se pudo quitar el ajuste.';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+      fui.modal = null;
+      commitFinanceState(ctx, state, nextAfterClearOv);
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      if (typeof ctx.showToast === 'function') ctx.showToast('Ajuste eliminado');
+      return true;
+    }
+
     if (action === 'fin-clear-filters') {
       fui.search = '';
       fui.filterType = 'all';
       fui.filterCategory = 'all';
+      fui.filterPocket = 'all';
       if (typeof ctx.render === 'function') ctx.render();
       return true;
     }
@@ -25818,12 +28411,65 @@
       return true;
     }
 
+    if (action === 'fin-pocket-row-field') {
+      var rowIdx = Number(getAttr(el, 'pocketIndex', 'data-pocket-index'));
+      var rowField = getAttr(el, 'field', 'data-field');
+      if (Array.isArray(fui.modal.rows) && Number.isInteger(rowIdx) && rowIdx >= 0 && rowIdx < fui.modal.rows.length) {
+        var row = fui.modal.rows[rowIdx];
+        var strVal = typeof el.value === 'string' ? el.value : (el.value != null ? String(el.value) : '');
+        if (rowField === 'pk-label') {
+          row.label = strVal;
+        } else if (rowField === 'pk-mode') {
+          row.mode = strVal;
+          if (strVal === 'sweep') {
+            var selfKey = row.id || row.tempKey;
+            var hasValidTarget = fui.modal.rows.some(function (other) {
+              if (!other || other.removed || other.mode === 'sweep') return false;
+              var otherKey = other.id || other.tempKey;
+              return otherKey !== selfKey && otherKey === row.sweepTo;
+            });
+            if (!hasValidTarget) {
+              var fallbackTarget = '';
+              for (var ti = 0; ti < fui.modal.rows.length; ti++) {
+                var candRow = fui.modal.rows[ti];
+                if (!candRow || candRow.removed || candRow.mode === 'sweep') continue;
+                var candKey = candRow.id || candRow.tempKey;
+                if (candKey && candKey !== selfKey) {
+                  fallbackTarget = candKey;
+                  break;
+                }
+              }
+              row.sweepTo = fallbackTarget;
+            }
+          } else {
+            row.sweepTo = '';
+          }
+        } else if (rowField === 'pk-sweep-to') {
+          row.sweepTo = strVal;
+        } else if (rowField === 'pk-amount') {
+          row.amount = strVal;
+        } else if (rowField === 'pk-initial') {
+          row.initialBalance = strVal;
+        }
+        fui.modal.error = '';
+      }
+      return true;
+    }
+
     var field = getAttr(el, 'field', 'data-field');
     if (field === 'recurring') {
       fui.modal.recurring = Boolean(el.checked);
       fui.modal.error = '';
-    } else if (field === 'amount' || field === 'date' || field === 'categoryId' || field === 'note' || field === 'label' || field === 'type') {
+    } else if (
+      field === 'amount' || field === 'date' || field === 'categoryId' ||
+      field === 'note' || field === 'label' || field === 'type' ||
+      field === 'pocketId' || field === 'startMonth' ||
+      field === 'fromPocketId' || field === 'toPocketId'
+    ) {
       fui.modal[field] = typeof el.value === 'string' ? el.value : (el.value != null ? String(el.value) : '');
+      if (field === 'pocketId') {
+        fui.modal.pocketTouched = true;
+      }
       fui.modal.error = '';
     }
     return true;
@@ -25833,7 +28479,7 @@
     if (!el || !ctx || typeof ctx !== 'object') return false;
     var action = getAttr(el, 'action', 'data-action');
 
-    if (action === 'fin-field' || action === 'fin-budget-field') {
+    if (action === 'fin-field' || action === 'fin-budget-field' || action === 'fin-pocket-row-field') {
       return applyModalField(el, ctx);
     }
 
@@ -25851,6 +28497,14 @@
     if (!el || !ctx || typeof ctx !== 'object') return false;
     var action = getAttr(el, 'action', 'data-action');
 
+    if (action === 'fin-pocket-row-field') {
+      applyModalField(el, ctx);
+      if (getAttr(el, 'field', 'data-field') === 'pk-mode' && typeof ctx.renderModals === 'function') {
+        ctx.renderModals();
+      }
+      return true;
+    }
+
     if (action === 'fin-field' || action === 'fin-budget-field') {
       return applyModalField(el, ctx);
     }
@@ -25867,6 +28521,13 @@
     if (action === 'fin-filter-category') {
       var fuiCat = ensureFinUi(ctx);
       fuiCat.filterCategory = typeof el.value === 'string' && el.value ? el.value : 'all';
+      if (typeof ctx.render === 'function') ctx.render();
+      return true;
+    }
+
+    if (action === 'fin-filter-pocket') {
+      var fuiPk = ensureFinUi(ctx);
+      fuiPk.filterPocket = typeof el.value === 'string' && el.value ? el.value : 'all';
       if (typeof ctx.render === 'function') ctx.render();
       return true;
     }
