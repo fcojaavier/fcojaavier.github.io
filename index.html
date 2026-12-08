@@ -9566,12 +9566,29 @@
     'ajo y perejil'
   ];
 
+  // v1.7: every word singularized, applied identically to custom aliases and to the text being matched,
+  // so a user food learned as "gofres proteicos" also matches "1 gofre proteico" (and vice versa).
+  function singularizePhrase(text) {
+    return String(text || '').split(' ').map(function (t) {
+      return /^[a-zñ]{4,}$/.test(t) ? singularizeSpanishToken(t) : t;
+    }).join(' ');
+  }
+
   function registerEntries(list, isComposite, isCustom) {
     for (let i = 0; i < list.length; i++) {
       const entry = list[i];
       if (!entry || !Array.isArray(entry.aliases)) continue;
-      for (let j = 0; j < entry.aliases.length; j++) {
-        const normAlias = normalizeText(entry.aliases[j]);
+      let aliasList = entry.aliases;
+      if (isCustom) {
+        aliasList = [];
+        for (let j = 0; j < entry.aliases.length; j++) {
+          aliasList.push(entry.aliases[j]);
+          const singular = singularizePhrase(normalizeText(entry.aliases[j]));
+          if (singular.length >= 3) aliasList.push(singular);
+        }
+      }
+      for (let j = 0; j < aliasList.length; j++) {
+        const normAlias = normalizeText(aliasList[j]);
         if (!normAlias) continue;
         const dedupKey = normAlias + '|' + entry.id;
         if (seenAliasEntry.has(dedupKey)) continue;
@@ -9676,6 +9693,49 @@
   }
 
   rebuildAliasIndexes();
+
+  // v1.7: words that the matcher drops silently but that usually mean "a different product"
+  // (brands, protein/light variants). Surfaced per item as ignoredWords so the UI can offer a fix.
+  const REVIEW_WORDS = new Set([
+    'hacendado', 'mercadona', 'marca', 'proteico', 'proteica', 'proteicos', 'proteicas',
+    'proteina', 'proteinas', 'light', 'zero', 'vegano', 'vegana', 'veganos', 'veganas', 'vegetal', 'keto'
+  ]);
+  const STORE_BRAND_WORDS = new Set(['hacendado', 'mercadona', 'marca']);
+  const PHRASE_EDGE_WORDS = new Set([
+    'de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'unos', 'unas', 'con', 'y', 'e', 'al', 'a', 'mas'
+  ]);
+  const MAX_PHRASE_LEN = 80;
+
+  // Normalized, quantity-free phrase for a segment ("2 protein waffle myprotein" -> "protein waffle myprotein").
+  function buildSegmentPhrase(work) {
+    if (!work) return '';
+    const tokens = String(work).replace(/[^a-z0-9ñ%+\s]/g, ' ').split(/\s+/).filter(Boolean);
+    while (tokens.length && (PHRASE_EDGE_WORDS.has(tokens[0]) || /^\d/.test(tokens[0]))) tokens.shift();
+    while (tokens.length && PHRASE_EDGE_WORDS.has(tokens[tokens.length - 1])) tokens.pop();
+    const phrase = tokens.join(' ').slice(0, MAX_PHRASE_LEN).trim();
+    return /[a-z].*[a-z].*[a-z]/.test(phrase) ? phrase : '';
+  }
+
+  function collectIgnoredWords(residualText, entry, unknownTokens) {
+    const out = [];
+    const seen = new Set();
+    const nameNorm = ' ' + normalizeText(entry && entry.name ? entry.name : '').replace(/[^a-z0-9\s]/g, ' ') + ' ';
+    const push = function (w) {
+      if (!w || seen.has(w)) return;
+      seen.add(w);
+      out.push(w);
+    };
+    const unk = Array.isArray(unknownTokens) ? unknownTokens : [];
+    for (let i = 0; i < unk.length; i++) push(unk[i]);
+    const residualTokens = String(residualText || '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    for (let i = 0; i < residualTokens.length; i++) {
+      const tok = residualTokens[i];
+      if (!REVIEW_WORDS.has(tok) || nameNorm.indexOf(' ' + tok + ' ') !== -1) continue;
+      if (STORE_BRAND_WORDS.has(tok) && entry && entry.category === 'mercadona_especiales') continue;
+      push(tok);
+    }
+    return out;
+  }
 
   const BARE_PERCENT_QUALIFIER_REGEX =
     /^\d+(?:\.\d+)?%\s*(?:de\s+)?(?:cacao|(?:materia\s+)?grasas?|mg|m\.g\.?|azucar(?:es)?(?:\s+anadid[oa]s?)?)$/;
@@ -10643,6 +10703,20 @@
     return token;
   }
 
+  // Retries the match with every word singularized, accepting only a user (custom) food that explains
+  // more of the segment than the current match. Built-in matching is never altered by this step.
+  function trySingularCustomMatch(workText, currentMatch, currentUnknown) {
+    if (CUSTOM_FOODS.length === 0 || !workText) return null;
+    const text = singularizePhrase(workText);
+    if (text === workText) return null;
+    const m = findExactMatch(text);
+    if (!m || !m.record.isCustom) return null;
+    const unknown = extractUnknownTokensFromText(m.residualText, m.record.entry, text);
+    const prevCount = currentMatch ? (currentUnknown ? currentUnknown.length : 0) : Infinity;
+    if (currentMatch && unknown.length >= prevCount) return null;
+    return { match: m, text: text, unknown: unknown };
+  }
+
   function resolveGramsAndDisplay(entry, cueInfo, matchedText) {
     const unitWeights = entry.unitWeights || {};
     let grams;
@@ -10813,6 +10887,7 @@
         items: [],
         cookingAdjustments: [],
         unrecognizedTokens: [],
+        unrecognizedSegments: [],
         macros: { prot: 0, carbs: 0, grasas: 0, kcal: 0 },
         confidence: 'baja',
         warnings: ['Introduce una descripción de la comida para calcular calorías y macronutrientes.'],
@@ -10828,6 +10903,7 @@
         items: [],
         cookingAdjustments: [],
         unrecognizedTokens: [],
+        unrecognizedSegments: [],
         macros: { prot: 0, carbs: 0, grasas: 0, kcal: 0 },
         confidence: 'baja',
         warnings: ['No se encontraron ingredientes válidos en la descripción.'],
@@ -10843,6 +10919,8 @@
     const estimatedFlags = [];
     const warnings = [];
     const unknownSet = new Set();
+    const unrecognizedSegments = [];
+    const seenUnknownPhrases = new Set();
     let usedFuzzyMatch = false;
     let totalP = 0;
     let totalC = 0;
@@ -10880,6 +10958,15 @@
       let unknownForSeg = matchResult
         ? extractUnknownTokensFromText(matchResult.residualText, matchResult.record.entry, workForMatching)
         : null;
+
+      if (!matchResult || (unknownForSeg && unknownForSeg.length > 0)) {
+        const singular = trySingularCustomMatch(workForMatching, matchResult, unknownForSeg);
+        if (singular) {
+          matchResult = singular.match;
+          workForMatching = singular.text;
+          unknownForSeg = singular.unknown;
+        }
+      }
 
       if (!matchResult || (unknownForSeg && unknownForSeg.length > 0)) {
         const dim = tryDiminutiveMatch(workForMatching, matchResult);
@@ -10921,6 +11008,11 @@
         for (let u = 0; u < unmatchedTokens.length; u++) {
           unknownSet.add(unmatchedTokens[u]);
         }
+        const unknownPhrase = buildSegmentPhrase(cueInfo.work);
+        if (unmatchedTokens.length > 0 && unknownPhrase && !seenUnknownPhrases.has(unknownPhrase)) {
+          seenUnknownPhrases.add(unknownPhrase);
+          unrecognizedSegments.push({ phrase: unknownPhrase, text: displaySeg });
+        }
         continue;
       }
 
@@ -10951,7 +11043,9 @@
         prot: round1(rawP),
         carbs: round1(rawC),
         grasas: round1(rawG),
-        kcal: computeAtwaterKcal(rawP, rawC, rawG)
+        kcal: computeAtwaterKcal(rawP, rawC, rawG),
+        phrase: buildSegmentPhrase(cueInfo.work),
+        ignoredWords: collectIgnoredWords(matchResult.residualText, entry, unknownForSeg)
       });
 
       estimatedFlags.push(portion.estimatedDefault);
@@ -11036,6 +11130,7 @@
       items: items,
       cookingAdjustments: cookingAdjustments,
       unrecognizedTokens: unrecognizedTokens,
+      unrecognizedSegments: unrecognizedSegments,
       macros: { prot: prot, carbs: carbs, grasas: grasas, kcal: kcal },
       confidence: confidence,
       warnings: uniqueWarnings,
@@ -12379,17 +12474,18 @@
     };
   }
 
-  function buildOffSearchUrl(query, page) {
+  function buildOffSearchUrl(query, page, pageSize) {
     if (typeof query !== 'string') return null;
     const q = query.trim();
     if (q.length < 2) return null;
     const pNum = (Number.isInteger(Number(page)) && Number(page) >= 1) ? Number(page) : 1;
+    const size = (Number.isInteger(Number(pageSize)) && Number(pageSize) >= 1 && Number(pageSize) <= 100) ? Number(pageSize) : 20;
     return (
       'https://search.openfoodfacts.org/search?q=' +
       encodeURIComponent(q) +
-      '&page_size=20&page=' +
+      '&page_size=' + size + '&page=' +
       pNum +
-      '&langs=es&fields=' +
+      '&langs=es,en&fields=' +
       OFF_FIELDS
     );
   }
@@ -12510,6 +12606,121 @@
     }
   }
 
+  // v1.7 smart search. Open Food Facts full-text search does not index brands, so "merluza empanada
+  // hacendado" returns nothing while "merluza empanada" finds the Hacendado product. When the full query
+  // finds nothing, retry without the brand (known brands first, then the last / first word) and put
+  // first the products whose brand or name contains the dropped words.
+  const KNOWN_BRAND_WORDS = new Set([
+    'hacendado', 'mercadona', 'deliplus', 'carrefour', 'lidl', 'milbona', 'aldi', 'dia', 'alcampo', 'auchan',
+    'eroski', 'consum', 'bonarea', 'condis', 'myprotein', 'prozis', 'hsn', 'foodspring', 'weider', 'optimum',
+    'pescanova', 'findus', 'danone', 'nestle', 'pascual', 'puleva', 'kaiku', 'alpro', 'bimbo', 'kelloggs',
+    'gullon', 'cuetara', 'pastas', 'gallo', 'campofrio', 'elpozo', 'navidul', 'oscar', 'mayer', 'calvo',
+    'isabel', 'hida', 'ybarra', 'carbonell', 'hojiblanca', 'central', 'lechera', 'asturiana', 'president',
+    'philadelphia', 'arla', 'oykos', 'activia', 'actimel', 'fage', 'skyr', 'quaker', 'fitness', 'special'
+  ]);
+
+  function queryTokens(query) {
+    return normalizeForKey(query).replace(/[^a-z0-9ñ\s]/g, ' ').split(/\s+/).filter(Boolean);
+  }
+
+  // Ordered retries for a query with no hits: first "<rest> brands:\"xx:<word>\"" for the likely brand word
+  // (known brands, else the last word, else the first), then the plain query without that word.
+  // At most 3 retries.
+  function buildFallbackQueries(query) {
+    const tokens = queryTokens(query);
+    if (tokens.length < 2) return [];
+    const candidates = [];
+    const addCandidate = function (t) {
+      if (t && /^[a-z0-9ñ]{3,30}$/.test(t) && candidates.indexOf(t) === -1) candidates.push(t);
+    };
+    tokens.forEach(function (t) {
+      if (!KNOWN_BRAND_WORDS.has(t)) return;
+      addCandidate(t);
+      if (t === 'mercadona') addCandidate('hacendado');
+    });
+    if (candidates.length === 0) {
+      addCandidate(tokens[tokens.length - 1]);
+      addCandidate(tokens[0]);
+    }
+    const out = [];
+    const seen = new Set([tokens.join(' ')]);
+    const push = function (q, dropped, brand) {
+      const key = q + '|' + (brand || '');
+      if (!q || q.length < 3 || seen.has(key)) return;
+      seen.add(key);
+      out.push({ query: q, dropped: dropped, brand: brand || null });
+    };
+    const withoutWord = function (word) {
+      return tokens.filter(function (t) { return t !== word && !(word === 'hacendado' && t === 'mercadona'); });
+    };
+    push(withoutWord(candidates[0]).join(' '), [candidates[0]], candidates[0]);
+    if (candidates[1]) push(withoutWord(candidates[1]).join(' '), [candidates[1]], candidates[1]);
+    push(withoutWord(candidates[0]).join(' '), [candidates[0]], null);
+    return out.slice(0, 3);
+  }
+
+  function rankByWords(items, words) {
+    if (!Array.isArray(words) || words.length === 0) return items;
+    const scored = items.map(function (item, idx) {
+      const hay = ' ' + normalizeForKey((item.brand || '') + ' ' + (item.name || '')).replace(/[^a-z0-9ñ\s]/g, ' ') + ' ';
+      let score = 0;
+      for (let i = 0; i < words.length; i++) {
+        if (hay.indexOf(words[i]) !== -1) score++;
+      }
+      return { item: item, idx: idx, score: score };
+    });
+    scored.sort(function (a, b) { return (b.score - a.score) || (a.idx - b.idx); });
+    return scored.map(function (s) { return s.item; });
+  }
+
+  async function searchOffSmart(query, fetchFn, opts) {
+    try {
+      if (typeof query !== 'string' || query.trim().length < 2) {
+        return { ok: false, items: [], error: 'Escribe al menos 2 caracteres para buscar en Open Food Facts.', usedQuery: '' };
+      }
+      if (typeof fetchFn !== 'function') {
+        return { ok: false, items: [], error: 'La búsqueda online no está disponible en este entorno.', usedQuery: '' };
+      }
+      const limit = (isPlainObject(opts) && Number(opts.limit) >= 1) ? Number(opts.limit) : 12;
+      const tokens = queryTokens(query);
+      const attempts = [{ query: query.trim(), dropped: [] }].concat(buildFallbackQueries(query));
+      let firstError = '';
+      for (let i = 0; i < attempts.length; i++) {
+        const q = attempts[i].brand
+          ? attempts[i].query + ' brands:"xx:' + attempts[i].brand + '"'
+          : attempts[i].query;
+        const url = buildOffSearchUrl(q, 1, i === 0 ? 50 : 100);
+        if (!url) continue;
+        const res = await fetchJsonWithTimeout(url, fetchFn, opts);
+        if (!res.ok) {
+          if (!firstError) firstError = res.error || 'No se pudo conectar con Open Food Facts.';
+          if (i === 0) break;
+          continue;
+        }
+        const hits = isPlainObject(res.data) && Array.isArray(res.data.hits) ? res.data.hits : [];
+        const mapped = mapProductsList(hits);
+        if (!mapped.ok) continue;
+        const rankWords = i === 0 ? tokens : attempts[i].dropped;
+        return {
+          ok: true,
+          items: rankByWords(mapped.items, rankWords).slice(0, limit),
+          error: null,
+          usedQuery: attempts[i].query,
+          brand: attempts[i].brand || null,
+          dropped: attempts[i].dropped
+        };
+      }
+      return {
+        ok: false,
+        items: [],
+        error: firstError || 'No se encontraron productos con valores nutricionales para esa búsqueda. Prueba con otras palabras o con el código de barras.',
+        usedQuery: ''
+      };
+    } catch (_err) {
+      return { ok: false, items: [], error: 'Error inesperado al buscar en Open Food Facts.', usedQuery: '' };
+    }
+  }
+
   async function lookupBarcode(code, fetchFn, opts) {
     try {
       if (!isValidBarcode(code)) {
@@ -12556,6 +12767,9 @@
     buildOffLegacySearchUrl: buildOffLegacySearchUrl,
     buildOffProductUrl: buildOffProductUrl,
     searchOff: searchOff,
+    searchOffSmart: searchOffSmart,
+    buildFallbackQueries: buildFallbackQueries,
+    rankByWords: rankByWords,
     lookupBarcode: lookupBarcode
   };
 });
@@ -30943,6 +31157,735 @@
 
 </script>
   <script>
+/* src/ui/foodResolver.js */
+(function (root, factory) {
+  'use strict';
+  var foodImportMod = null;
+  var foodDbMod = null;
+  var microsMod = null;
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+    try { foodImportMod = require('../nutrition/foodImport.js'); } catch (_e1) { foodImportMod = null; }
+    try { foodDbMod = require('../nutrition/foodDatabase.js'); } catch (_e2) { foodDbMod = null; }
+    try { microsMod = require('../nutrition/micronutrients.js'); } catch (_e3) { microsMod = null; }
+  } else if (root && root.EIPCS) {
+    foodImportMod = root.EIPCS.FoodImport || null;
+    foodDbMod = root.EIPCS.FoodDB || null;
+    microsMod = root.EIPCS.Micronutrients || null;
+  }
+  var api = factory(foodImportMod, foodDbMod, microsMod);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.FoodResolver = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultFoodImport, DefaultFoodDB, DefaultMicros) {
+  'use strict';
+
+  // v1.7 "Resolver" for the meal editor and the dish modal: turns a fragment the parser did not
+  // recognize (or recognized as the wrong food) into a user food without leaving the modal.
+  // The modal state owns `resolver`; the host adapter (app.js) re-analyzes and repaints the preview.
+
+  var TABS = [
+    { key: 'search', label: 'Buscar online' },
+    { key: 'barcode', label: 'Código de barras' },
+    { key: 'manual', label: 'Crear a mano' },
+    { key: 'link', label: 'Es igual que…' }
+  ];
+  var MAX_ALIASES = 20;
+  var LINK_LIMIT = 8;
+
+  function getGlobalNs() {
+    if (typeof window !== 'undefined' && window.EIPCS) return window.EIPCS;
+    if (typeof globalThis !== 'undefined' && globalThis.EIPCS) return globalThis.EIPCS;
+    return {};
+  }
+
+  function mod(name, fallback, ctx) {
+    if (ctx && ctx[name]) return ctx[name];
+    if (fallback) return fallback;
+    return getGlobalNs()[name] || null;
+  }
+
+  function escapeHtml(str) {
+    return String(str === null || str === undefined ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalize(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9ñ%+\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function capitalize(str) {
+    var s = String(str || '').trim();
+    return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  }
+
+  function round1(n) {
+    return Math.round(Number(n) * 10) / 10;
+  }
+
+  function atwater(per) {
+    var p = Number(per && per.p) || 0;
+    var c = Number(per && per.c) || 0;
+    var g = Number(per && per.g) || 0;
+    return Math.round(4 * p + 4 * c + 9 * g);
+  }
+
+  function parseNum(raw, FoodImport) {
+    if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+    if (FoodImport && typeof FoodImport.parseDecimalES === 'function') return FoodImport.parseDecimalES(String(raw));
+    var n = Number(String(raw).replace(',', '.'));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pure helpers (state + data)
+  // ---------------------------------------------------------------------------
+
+  function createResolver(phrase, opts) {
+    var o = opts || {};
+    return {
+      phrase: String(phrase || ''),
+      source: o.source === 'item' ? 'item' : 'unknown',
+      currentFoodId: o.currentFoodId || '',
+      currentFoodName: o.currentFoodName || '',
+      tab: TABS.some(function (t) { return t.key === o.tab; }) ? o.tab : 'search',
+      query: String(phrase || ''),
+      loading: false,
+      error: '',
+      note: '',
+      results: [],
+      searched: false,
+      barcode: '',
+      barcodeResult: null,
+      manual: { name: capitalize(phrase), p: '', c: '', g: '' },
+      unitG: '',
+      linkQuery: String(phrase || ''),
+      reqId: 0
+    };
+  }
+
+  // Local foods (built-in + user) for "Es igual que…". Scores by how many query words (3+ letters)
+  // appear in the food's name or aliases; user foods first on ties.
+  function listLocalFoods(query, customFoods, FoodDB, limit) {
+    var words = normalize(query).split(' ').filter(function (w) { return w.length >= 3; });
+    if (words.length === 0) return [];
+    var max = Number(limit) > 0 ? Number(limit) : LINK_LIMIT;
+    var pool = [];
+    (Array.isArray(customFoods) ? customFoods : []).forEach(function (f) {
+      if (f && f.id && f.per100g) pool.push({ kind: 'custom', id: f.id, name: f.name, brand: f.brand || '', per100g: f.per100g, aliases: f.aliases || [] });
+    });
+    var db = FoodDB || {};
+    [].concat(Array.isArray(db.FOOD_DATABASE) ? db.FOOD_DATABASE : [], Array.isArray(db.COMPOSITE_DISHES) ? db.COMPOSITE_DISHES : [])
+      .forEach(function (f) {
+        if (f && f.id && f.per100g) pool.push({ kind: 'builtin', id: f.id, name: f.name, brand: '', per100g: f.per100g, aliases: f.aliases || [] });
+      });
+    var scored = [];
+    for (var i = 0; i < pool.length; i++) {
+      var hay = ' ' + normalize(pool[i].name + ' ' + pool[i].aliases.join(' ')) + ' ';
+      var score = 0;
+      for (var w = 0; w < words.length; w++) {
+        if (hay.indexOf(' ' + words[w]) !== -1) score += 2;
+        else if (hay.indexOf(words[w]) !== -1) score += 1;
+      }
+      if (score > 0) scored.push({ item: pool[i], score: score, idx: i });
+    }
+    scored.sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.item.kind !== b.item.kind) return a.item.kind === 'custom' ? -1 : 1;
+      return a.item.name.length - b.item.name.length || a.idx - b.idx;
+    });
+    return scored.slice(0, max).map(function (s) {
+      return { kind: s.item.kind, id: s.item.id, name: s.item.name, brand: s.item.brand, per100g: s.item.per100g };
+    });
+  }
+
+  function withAlias(food, phrase) {
+    var aliases = Array.isArray(food.aliases) ? food.aliases.slice() : [];
+    var key = normalize(phrase);
+    if (!key || aliases.some(function (a) { return normalize(a) === key; })) return food;
+    // keep the name (first) and the newest aliases; drop the oldest extras when full
+    var name = aliases.length ? aliases[0] : food.name;
+    var rest = aliases.slice(1);
+    rest.unshift(phrase);
+    var next = [name].concat(rest).slice(0, MAX_ALIASES);
+    return Object.assign({}, food, { aliases: next });
+  }
+
+  // Removes `phrase` from every other user food so the food just chosen wins on that phrase.
+  function stripAliasFromOthers(foods, phrase, keepId) {
+    var key = normalize(phrase);
+    return foods.map(function (f) {
+      if (!f || f.id === keepId || !Array.isArray(f.aliases)) return f;
+      if (normalize(f.name) === key) return f;
+      var kept = f.aliases.filter(function (a) { return normalize(a) !== key || normalize(a) === normalize(f.name); });
+      return kept.length === f.aliases.length ? f : Object.assign({}, f, { aliases: kept });
+    });
+  }
+
+  function applyUnitWeight(food, unitG) {
+    if (!(Number.isFinite(unitG) && unitG >= 1 && unitG <= 5000)) return food;
+    var uw = Object.assign({}, food.unitWeights || {});
+    uw.unidad = round1(unitG);
+    uw.racion = round1(unitG);
+    return Object.assign({}, food, { defaultServingG: round1(unitG), unitWeights: uw });
+  }
+
+  function findExistingFood(foods, draft) {
+    if (!draft) return null;
+    for (var i = 0; i < foods.length; i++) {
+      var f = foods[i];
+      if (draft.barcode && f.barcode && f.barcode === draft.barcode) return f;
+      if (draft.sourceRef && f.sourceRef && f.source === 'off' && f.sourceRef === draft.sourceRef) return f;
+    }
+    return null;
+  }
+
+  function buildFoodFromDraft(draft, phrase, unitG, FoodImport, nowIso) {
+    if (!draft || !FoodImport) return { error: 'Producto no válido.' };
+    var ts = nowIso || new Date().toISOString();
+    var raw = Object.assign({}, draft, {
+      id: FoodImport.generateFoodId(draft.name),
+      aliases: [phrase].concat(Array.isArray(draft.aliases) ? draft.aliases : []),
+      unitWeights: { racion: draft.defaultServingG },
+      createdAt: ts,
+      updatedAt: ts
+    });
+    raw = applyUnitWeight(raw, unitG);
+    var clean = FoodImport.sanitizeCustomFoods([raw]);
+    if (!clean.length) return { error: 'Este producto no tiene macros válidos. Prueba con otro o créalo a mano.' };
+    return { food: clean[0] };
+  }
+
+  function buildFoodFromManual(resolver, unitG, FoodImport, nowIso) {
+    var m = resolver.manual || {};
+    var built = FoodImport.buildFoodFromForm({
+      name: m.name,
+      p: m.p,
+      c: m.c,
+      g: m.g,
+      defaultServingG: Number.isFinite(unitG) ? String(unitG) : '',
+      aliases: [resolver.phrase]
+    }, null, nowIso);
+    if (built.errors) {
+      var k = Object.keys(built.errors)[0];
+      return { error: k ? built.errors[k] : 'Revisa los datos.' };
+    }
+    return { food: applyUnitWeight(built.food, unitG) };
+  }
+
+  function buildFoodFromBuiltin(entry, phrase, unitG, FoodImport, Micros, nowIso) {
+    var ts = nowIso || new Date().toISOString();
+    var micros = {};
+    if (Micros && typeof Micros.getFoodMicronutrientsPer100g === 'function') {
+      try { micros = Micros.getFoodMicronutrientsPer100g(entry.id) || {}; } catch (_e) { micros = {}; }
+    }
+    var raw = {
+      id: FoodImport.generateFoodId(phrase),
+      name: capitalize(phrase),
+      brand: '',
+      aliases: [phrase],
+      per100g: { p: entry.per100g.p, c: entry.per100g.c, g: entry.per100g.g },
+      defaultServingG: entry.defaultServingG,
+      unitWeights: Object.assign({}, entry.unitWeights || {}),
+      micros: micros,
+      source: 'manual',
+      createdAt: ts,
+      updatedAt: ts
+    };
+    raw = applyUnitWeight(raw, unitG);
+    var clean = FoodImport.sanitizeCustomFoods([raw]);
+    if (!clean.length) return { error: 'No se pudo copiar ese alimento.' };
+    return { food: clean[0] };
+  }
+
+  // Inserts or updates `food` (with `phrase` among its aliases) and frees the phrase from other user foods.
+  function commitFood(customFoods, food, phrase, FoodImport) {
+    var list = FoodImport.sanitizeCustomFoods(customFoods);
+    var withPhrase = withAlias(food, phrase);
+    list = stripAliasFromOthers(list, phrase, withPhrase.id);
+    return FoodImport.upsertCustomFood(list, withPhrase);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering
+  // ---------------------------------------------------------------------------
+
+  function fmtNum(n) {
+    var r = round1(n);
+    return String(r).replace('.', ',');
+  }
+
+  function per100Text(per) {
+    return atwater(per) + ' kcal · P ' + fmtNum(per.p) + ' · C ' + fmtNum(per.c) + ' · G ' + fmtNum(per.g) + ' (100 g)';
+  }
+
+  // Extra controls appended to one parsed item row: what was ignored + "Cambiar".
+  function renderItemReview(item, idx, resolver) {
+    if (!item) return '';
+    var ignored = Array.isArray(item.ignoredWords) ? item.ignoredWords : [];
+    var phrase = typeof item.phrase === 'string' ? item.phrase : '';
+    var hint = '';
+    if (ignored.length > 0) {
+      hint = '<span data-testid="resolver-ignored" class="block text-[11px] font-semibold text-amber-700">Se ignoró «' + escapeHtml(ignored.join(' ')) + '»: si es otro producto, pulsa Cambiar.</span>';
+    }
+    var active = resolver && resolver.source === 'item' && resolver.phrase === phrase;
+    if (!phrase) return hint;
+    return hint +
+      '<button type="button" data-testid="resolver-change" data-action="resolver-open" data-kind="item" data-idx="' + idx + '"' +
+      ' class="text-[11px] font-semibold ' + (active ? 'text-slate-400' : (ignored.length ? 'text-amber-700 hover:text-amber-900' : 'text-indigo-600 hover:text-indigo-800')) + ' underline underline-offset-2"' +
+      (active ? ' aria-pressed="true"' : '') + '>Cambiar</button>';
+  }
+
+  function renderUnknownCards(pr, resolver) {
+    var segs = pr && Array.isArray(pr.unrecognizedSegments) ? pr.unrecognizedSegments : [];
+    if (segs.length === 0) return '';
+    return '<div data-testid="resolver-unknown-list" class="space-y-2">' + segs.map(function (seg, idx) {
+      var active = resolver && resolver.source === 'unknown' && resolver.phrase === seg.phrase;
+      var buttons = active ? '' :
+        '<div class="flex flex-wrap gap-1.5 mt-2">' +
+          TABS.map(function (t) {
+            return '<button type="button" data-testid="resolver-open-' + t.key + '" data-action="resolver-open" data-kind="unknown" data-idx="' + idx + '" data-tab="' + t.key + '"' +
+              ' class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 transition-colors">' + escapeHtml(t.label) + '</button>';
+          }).join('') +
+        '</div>';
+      return (
+        '<div data-testid="resolver-unknown" data-phrase="' + escapeHtml(seg.phrase) + '" class="p-3 rounded-xl bg-amber-50 border border-amber-200">' +
+          '<p class="text-xs font-bold text-amber-900">No reconocido: «' + escapeHtml(seg.phrase) + '»</p>' +
+          '<p class="text-[11px] text-amber-800">No cuenta en los macros.' + (active ? '' : ' Elige cómo añadirlo y se recordará para la próxima vez:') + '</p>' +
+          buttons +
+        '</div>'
+      );
+    }).join('') + '</div>';
+  }
+
+  function inputCls() {
+    return 'w-full px-2.5 py-1.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500';
+  }
+
+  function primaryBtn(action, label, testid, extra) {
+    return '<button type="button" data-action="' + action + '" data-testid="' + testid + '"' + (extra || '') +
+      ' class="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shrink-0 transition-colors">' + escapeHtml(label) + '</button>';
+  }
+
+  function useBtn(action, attrs, testid) {
+    return '<button type="button" data-action="' + action + '" data-testid="' + testid + '" ' + attrs +
+      ' class="px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shrink-0 transition-colors">Usar</button>';
+  }
+
+  function renderDraftRow(draft, attrs, testid) {
+    var serving = Number(draft.defaultServingG);
+    return (
+      '<li class="flex items-start justify-between gap-2 py-2">' +
+        '<div class="min-w-0">' +
+          '<p class="text-xs font-semibold text-slate-800 break-words">' + escapeHtml(draft.name) +
+            (draft.brand ? ' <span class="font-medium text-slate-500">· ' + escapeHtml(draft.brand) + '</span>' : '') + '</p>' +
+          '<p class="text-[11px] text-slate-500">' + escapeHtml(per100Text(draft.per100g)) +
+            (Number.isFinite(serving) && serving !== 100 ? ' · ración ' + fmtNum(serving) + ' g' : '') + '</p>' +
+        '</div>' +
+        useBtn('resolver-use', attrs, testid) +
+      '</li>'
+    );
+  }
+
+  function renderPanel(resolver, deps) {
+    if (!resolver) return '';
+    var d = deps || {};
+    var r = resolver;
+    var title = r.source === 'item'
+      ? 'Cambiar «' + escapeHtml(r.phrase) + '»' + (r.currentFoodName ? ' <span class="font-medium text-slate-500">(ahora: ' + escapeHtml(r.currentFoodName) + ')</span>' : '')
+      : 'Añadir «' + escapeHtml(r.phrase) + '»';
+
+    var tabsHtml = '<div class="flex flex-wrap gap-1.5" role="tablist">' + TABS.map(function (t) {
+      var on = r.tab === t.key;
+      return '<button type="button" role="tab" data-testid="resolver-tab-' + t.key + '" data-action="resolver-tab" data-tab="' + t.key + '" aria-selected="' + (on ? 'true' : 'false') + '"' +
+        ' class="px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ' +
+        (on ? 'bg-indigo-50 text-indigo-700 border-indigo-300' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50') + '">' + escapeHtml(t.label) + '</button>';
+    }).join('') + '</div>';
+
+    var unitHtml =
+      '<label class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">' +
+        '<span class="font-semibold">Peso de 1 unidad o ración (g), opcional:</span>' +
+        '<input id="resolver-unit" type="text" inputmode="decimal" data-action="resolver-input" data-field="unitG" value="' + escapeHtml(r.unitG) + '" placeholder="—" class="w-20 px-2 py-1 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />' +
+        '<span class="text-slate-400">Se usa cuando escribes «2 ' + escapeHtml(r.phrase.split(' ')[0] || '') + '…» sin gramos.</span>' +
+      '</label>';
+
+    var body = '';
+    if (r.tab === 'search') {
+      var list = '';
+      if (r.loading) {
+        list = '<p data-testid="resolver-loading" class="text-xs text-slate-500">Buscando en Open Food Facts…</p>';
+      } else if (r.results.length > 0) {
+        list = '<ul data-testid="resolver-results" class="divide-y divide-slate-100 max-h-56 overflow-y-auto">' +
+          r.results.map(function (draft, i) { return renderDraftRow(draft, 'data-src="search" data-idx="' + i + '"', 'resolver-use-search'); }).join('') +
+          '</ul>';
+      }
+      body =
+        '<div class="flex gap-2">' +
+          '<input id="resolver-query" type="search" data-action="resolver-input" data-field="query" data-resolver-enter="resolver-search" value="' + escapeHtml(r.query) + '" placeholder="Nombre y marca del producto" aria-label="Buscar producto" class="' + inputCls() + '" />' +
+          primaryBtn('resolver-search', 'Buscar', 'resolver-search') +
+        '</div>' +
+        (r.note ? '<p data-testid="resolver-note" class="text-[11px] text-slate-500">' + escapeHtml(r.note) + '</p>' : '') +
+        list;
+    } else if (r.tab === 'barcode') {
+      var scanBtn = d.canScanBarcode
+        ? '<button type="button" data-action="resolver-scan" data-testid="resolver-scan" class="px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg shrink-0 transition-colors">Escanear</button>'
+        : '';
+      body =
+        '<div class="flex gap-2">' +
+          '<input id="resolver-barcode" type="text" inputmode="numeric" data-action="resolver-input" data-field="barcode" data-resolver-enter="resolver-barcode" value="' + escapeHtml(r.barcode) + '" placeholder="Ej.: 8480000123456" aria-label="Código de barras" class="' + inputCls() + '" />' +
+          primaryBtn('resolver-barcode', 'Buscar', 'resolver-barcode-search') +
+          scanBtn +
+        '</div>' +
+        (r.loading ? '<p data-testid="resolver-loading" class="text-xs text-slate-500">Consultando el código…</p>' : '') +
+        (r.barcodeResult && !r.loading
+          ? '<ul class="divide-y divide-slate-100">' + renderDraftRow(r.barcodeResult, 'data-src="barcode"', 'resolver-use-barcode') + '</ul>'
+          : '');
+    } else if (r.tab === 'manual') {
+      var m = r.manual || {};
+      var numField = function (key, label) {
+        return '<label class="block"><span class="block text-[11px] font-bold text-slate-600 mb-1">' + label + '</span>' +
+          '<input id="resolver-manual-' + key + '" type="text" inputmode="decimal" data-action="resolver-input" data-field="manual.' + key + '" data-resolver-enter="resolver-save-manual" value="' + escapeHtml(m[key]) + '" placeholder="0" class="' + inputCls() + '" /></label>';
+      };
+      body =
+        '<label class="block"><span class="block text-[11px] font-bold text-slate-600 mb-1">Nombre</span>' +
+          '<input id="resolver-manual-name" type="text" data-action="resolver-input" data-field="manual.name" data-resolver-enter="resolver-save-manual" value="' + escapeHtml(m.name) + '" class="' + inputCls() + '" /></label>' +
+        '<p class="text-[11px] text-slate-500">Copia los valores <strong>por 100 g</strong> de la etiqueta:</p>' +
+        '<div class="grid grid-cols-3 gap-2">' + numField('p', 'Proteínas (g)') + numField('c', 'Carbohidratos (g)') + numField('g', 'Grasas (g)') + '</div>' +
+        unitHtml +
+        '<div class="flex justify-end">' + primaryBtn('resolver-save-manual', 'Guardar alimento', 'resolver-save-manual') + '</div>';
+    } else if (r.tab === 'link') {
+      var FoodDB = mod('FoodDB', d.FoodDB || DefaultFoodDB, null);
+      var customFoods = d.state && Array.isArray(d.state.customFoods) ? d.state.customFoods : [];
+      var matches = listLocalFoods(r.linkQuery, customFoods, FoodDB, LINK_LIMIT);
+      body =
+        '<input id="resolver-link-query" type="search" data-action="resolver-input" data-field="linkQuery" value="' + escapeHtml(r.linkQuery) + '" placeholder="Busca en tus alimentos y en la base" aria-label="Buscar alimento existente" class="' + inputCls() + '" />' +
+        '<div data-testid="resolver-link-results">' + renderLinkResults(matches, r.linkQuery) + '</div>';
+    }
+
+    return (
+      '<div data-testid="resolver-panel" data-phrase="' + escapeHtml(r.phrase) + '" class="p-3.5 rounded-xl bg-white border border-indigo-200 shadow-xs space-y-2.5">' +
+        '<div class="flex items-start justify-between gap-2">' +
+          '<p class="text-xs font-bold text-slate-800">' + title + '</p>' +
+          '<button type="button" data-action="resolver-close" data-testid="resolver-close" aria-label="Cerrar" class="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg shrink-0">' +
+            '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>' +
+          '</button>' +
+        '</div>' +
+        tabsHtml +
+        body +
+        (r.tab === 'manual' ? '' : unitHtml) +
+        (r.error ? '<p data-testid="resolver-error" role="alert" class="p-2 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">' + escapeHtml(r.error) + '</p>' : '') +
+        '<p class="text-[11px] text-slate-400">Se guarda en Alimentos con «' + escapeHtml(r.phrase) + '» como nombre alternativo, así se reconocerá solo la próxima vez.</p>' +
+      '</div>'
+    );
+  }
+
+  function renderLinkResults(matches, query) {
+    if (!normalize(query)) return '<p class="text-xs text-slate-500">Escribe el nombre de un alimento parecido.</p>';
+    if (matches.length === 0) return '<p class="text-xs text-slate-500">Sin coincidencias. Prueba con otra palabra.</p>';
+    return '<ul class="divide-y divide-slate-100 max-h-56 overflow-y-auto">' + matches.map(function (f) {
+      return (
+        '<li class="flex items-start justify-between gap-2 py-2">' +
+          '<div class="min-w-0">' +
+            '<p class="text-xs font-semibold text-slate-800 break-words">' + escapeHtml(f.name) +
+              (f.kind === 'custom' ? ' <span class="text-[10px] font-bold text-indigo-600">· tuyo</span>' : '') + '</p>' +
+            '<p class="text-[11px] text-slate-500">' + escapeHtml(per100Text(f.per100g)) + '</p>' +
+          '</div>' +
+          useBtn('resolver-use', 'data-src="link" data-kind="' + f.kind + '" data-food-id="' + escapeHtml(f.id) + '"', 'resolver-use-link') +
+        '</li>'
+      );
+    }).join('') + '</ul>';
+  }
+
+  // Everything below the parsed items: cards for unrecognized fragments + the open panel.
+  function renderResolverSection(modalState, deps) {
+    if (!modalState || modalState.manualMode) return '';
+    var pr = modalState.parseResult || null;
+    var html = renderUnknownCards(pr, modalState.resolver) + renderPanel(modalState.resolver, deps);
+    return html ? '<div data-testid="resolver-section" class="mt-3 space-y-2">' + html + '</div>' : '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Controller
+  // ---------------------------------------------------------------------------
+
+  function getFoods(ctx) {
+    var st = ctx && typeof ctx.getState === 'function' ? ctx.getState() : null;
+    return st && Array.isArray(st.customFoods) ? st.customFoods : [];
+  }
+
+  function readUnit(r, FoodImport) {
+    var n = parseNum(r.unitG, FoodImport);
+    return n !== null && n >= 1 && n <= 5000 ? n : NaN;
+  }
+
+  function saveFood(food, host, ctx, FoodImport, message) {
+    var r = host.modal.resolver;
+    var st = ctx.getState();
+    var next = commitFood(st && st.customFoods, food, r.phrase, FoodImport);
+    ctx.setState(Object.assign({}, st, { customFoods: next }));
+    if (typeof ctx.persist === 'function') ctx.persist();
+    host.modal.resolver = null;
+    host.reanalyze();
+    if (typeof ctx.render === 'function') ctx.render();
+    if (typeof ctx.showToast === 'function') ctx.showToast(message);
+  }
+
+  function runSearch(host, ctx, FoodImport) {
+    var r = host.modal.resolver;
+    if (!r) return;
+    var q = String(r.query || '').trim();
+    if (q.length < 2) {
+      r.error = 'Escribe al menos 2 letras para buscar.';
+      host.refresh();
+      return;
+    }
+    if (typeof ctx.fetch !== 'function' || !FoodImport || typeof FoodImport.searchOffSmart !== 'function') {
+      r.error = 'La búsqueda online no está disponible. Usa «Crear a mano».';
+      host.refresh();
+      return;
+    }
+    r.loading = true;
+    r.error = '';
+    r.note = '';
+    r.reqId += 1;
+    var id = r.reqId;
+    host.refresh();
+    FoodImport.searchOffSmart(q, ctx.fetch).then(function (res) {
+      if (host.modal.resolver !== r || r.reqId !== id) return;
+      r.loading = false;
+      r.searched = true;
+      r.results = res && res.ok ? res.items : [];
+      r.error = res && res.ok ? '' : ((res && res.error) || 'No se encontraron productos.') + ' Prueba con el código de barras o «Crear a mano».';
+      if (res && res.ok && res.usedQuery && normalize(res.usedQuery) !== normalize(q)) {
+        r.note = res.brand
+          ? 'No había resultados exactos: se muestran productos de «' + res.brand + '» para «' + res.usedQuery + '».'
+          : 'No había resultados exactos: se muestran resultados para «' + res.usedQuery + '». Los de la marca buscada aparecen primero.';
+      }
+      host.refresh();
+    }, function () {
+      if (host.modal.resolver !== r || r.reqId !== id) return;
+      r.loading = false;
+      r.error = 'No se pudo conectar con Open Food Facts.';
+      host.refresh();
+    });
+  }
+
+  function runBarcode(code, host, ctx, FoodImport) {
+    var r = host.modal.resolver;
+    if (!r) return;
+    var clean = String(code || '').trim();
+    r.barcode = clean;
+    if (!FoodImport || !FoodImport.isValidBarcode(clean)) {
+      r.error = 'El código de barras no es válido (EAN-8, UPC-A o EAN-13).';
+      r.barcodeResult = null;
+      host.refresh();
+      return;
+    }
+    if (typeof ctx.fetch !== 'function') {
+      r.error = 'La consulta online no está disponible. Usa «Crear a mano».';
+      host.refresh();
+      return;
+    }
+    r.loading = true;
+    r.error = '';
+    r.barcodeResult = null;
+    r.reqId += 1;
+    var id = r.reqId;
+    host.refresh();
+    FoodImport.lookupBarcode(clean, ctx.fetch).then(function (res) {
+      if (host.modal.resolver !== r || r.reqId !== id) return;
+      r.loading = false;
+      r.barcodeResult = res && res.ok ? res.item : null;
+      r.error = res && res.ok ? '' : ((res && res.error) || 'Producto no encontrado.');
+      host.refresh();
+    }, function () {
+      if (host.modal.resolver !== r || r.reqId !== id) return;
+      r.loading = false;
+      r.error = 'No se pudo consultar el código de barras.';
+      host.refresh();
+    });
+  }
+
+  function attr(el, name) {
+    if (!el) return '';
+    if (el.dataset && el.dataset[name] !== undefined) return String(el.dataset[name]);
+    var dashed = 'data-' + name.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
+    return typeof el.getAttribute === 'function' ? String(el.getAttribute(dashed) || '') : '';
+  }
+
+  // host: { modal, reanalyze(), refresh() }. Returns true when the action was handled.
+  function handleAction(action, el, host, ctx) {
+    if (typeof action !== 'string' || action.indexOf('resolver-') !== 0) return false;
+    if (!host || !host.modal) return true;
+    var c = ctx || {};
+    var FoodImport = mod('FoodImport', c.FoodImport || DefaultFoodImport, null);
+    var modal = host.modal;
+    var r = modal.resolver || null;
+
+    if (action === 'resolver-open') {
+      var pr = modal.parseResult || {};
+      var idx = parseInt(attr(el, 'idx'), 10);
+      var kind = attr(el, 'kind');
+      var opts = { tab: attr(el, 'tab') || 'search' };
+      var phrase = '';
+      if (kind === 'item') {
+        var item = Array.isArray(pr.items) ? pr.items[idx] : null;
+        if (!item || !item.phrase) return true;
+        phrase = item.phrase;
+        opts.source = 'item';
+        opts.currentFoodId = item.foodId;
+        opts.currentFoodName = item.foodName;
+      } else {
+        var seg = Array.isArray(pr.unrecognizedSegments) ? pr.unrecognizedSegments[idx] : null;
+        if (!seg || !seg.phrase) return true;
+        phrase = seg.phrase;
+      }
+      modal.resolver = createResolver(phrase, opts);
+      host.refresh();
+      if (modal.resolver.tab === 'search') runSearch(host, c, FoodImport);
+      return true;
+    }
+    if (!r) return true;
+
+    if (action === 'resolver-close') {
+      modal.resolver = null;
+      host.refresh();
+      return true;
+    }
+    if (action === 'resolver-tab') {
+      var tab = attr(el, 'tab');
+      if (!TABS.some(function (t) { return t.key === tab; })) return true;
+      r.tab = tab;
+      r.error = '';
+      host.refresh();
+      if (tab === 'search' && !r.searched && !r.loading) runSearch(host, c, FoodImport);
+      return true;
+    }
+    if (action === 'resolver-search') {
+      runSearch(host, c, FoodImport);
+      return true;
+    }
+    if (action === 'resolver-barcode') {
+      runBarcode(r.barcode, host, c, FoodImport);
+      return true;
+    }
+    if (action === 'resolver-scan') {
+      if (typeof c.scanBarcode !== 'function') {
+        r.error = 'El escáner de cámara no está disponible en este dispositivo.';
+        host.refresh();
+        return true;
+      }
+      Promise.resolve(c.scanBarcode()).then(function (code) {
+        if (modal.resolver !== r) return;
+        if (typeof code === 'string' && code.trim()) runBarcode(code, host, c, FoodImport);
+      }, function () {
+        if (modal.resolver !== r) return;
+        r.error = 'No se pudo usar la cámara. Escribe el código.';
+        host.refresh();
+      });
+      return true;
+    }
+    if (action === 'resolver-use') {
+      var unitG = readUnit(r, FoodImport);
+      var now = typeof c.nowIso === 'function' ? c.nowIso() : new Date().toISOString();
+      var src = attr(el, 'src');
+      var foods = getFoods(c);
+      if (src === 'search' || src === 'barcode') {
+        var draft = src === 'search' ? r.results[parseInt(attr(el, 'idx'), 10)] : r.barcodeResult;
+        if (!draft) return true;
+        var existing = findExistingFood(FoodImport.sanitizeCustomFoods(foods), draft);
+        if (existing) {
+          saveFood(applyUnitWeight(existing, unitG), host, c, FoodImport, '«' + r.phrase + '» ahora es ' + existing.name);
+          return true;
+        }
+        var built = buildFoodFromDraft(draft, r.phrase, unitG, FoodImport, now);
+        if (built.error) { r.error = built.error; host.refresh(); return true; }
+        saveFood(built.food, host, c, FoodImport, 'Guardado en Alimentos: ' + built.food.name);
+        return true;
+      }
+      if (src === 'link') {
+        var foodId = attr(el, 'foodId');
+        if (attr(el, 'kind') === 'custom') {
+          var target = null;
+          FoodImport.sanitizeCustomFoods(foods).forEach(function (f) { if (f.id === foodId) target = f; });
+          if (!target) return true;
+          saveFood(applyUnitWeight(target, unitG), host, c, FoodImport, '«' + r.phrase + '» ahora es ' + target.name);
+          return true;
+        }
+        var FoodDB = mod('FoodDB', c.FoodDB || DefaultFoodDB, null) || {};
+        var entry = [].concat(FoodDB.FOOD_DATABASE || [], FoodDB.COMPOSITE_DISHES || []).filter(function (f) { return f && f.id === foodId; })[0];
+        if (!entry) return true;
+        var copy = buildFoodFromBuiltin(entry, r.phrase, unitG, FoodImport, mod('Micronutrients', c.Micronutrients || DefaultMicros, null), now);
+        if (copy.error) { r.error = copy.error; host.refresh(); return true; }
+        saveFood(copy.food, host, c, FoodImport, '«' + r.phrase + '» ahora cuenta como ' + entry.name);
+        return true;
+      }
+      return true;
+    }
+    if (action === 'resolver-save-manual') {
+      var manual = buildFoodFromManual(r, readUnit(r, FoodImport), FoodImport, typeof c.nowIso === 'function' ? c.nowIso() : undefined);
+      if (manual.error) { r.error = manual.error; host.refresh(); return true; }
+      saveFood(manual.food, host, c, FoodImport, 'Guardado en Alimentos: ' + manual.food.name);
+      return true;
+    }
+    return true;
+  }
+
+  // Keeps typed values in the resolver without repainting (so focus and caret survive),
+  // except the local "Es igual que…" list, which is repainted in place.
+  function handleInput(el, host, deps) {
+    if (!el || attr(el, 'action') !== 'resolver-input' || !host || !host.modal || !host.modal.resolver) return false;
+    var r = host.modal.resolver;
+    var field = attr(el, 'field');
+    var value = String(el.value === undefined || el.value === null ? '' : el.value).slice(0, 120);
+    if (field.indexOf('manual.') === 0) {
+      var key = field.slice(7);
+      if (key === 'name' || key === 'p' || key === 'c' || key === 'g') r.manual[key] = value;
+    } else if (field === 'query' || field === 'barcode' || field === 'unitG' || field === 'linkQuery') {
+      r[field] = value;
+    }
+    if (field === 'linkQuery' && typeof host.updateLinkResults === 'function') {
+      var d = deps || {};
+      var FoodDB = mod('FoodDB', d.FoodDB || DefaultFoodDB, null);
+      var customFoods = d.state && Array.isArray(d.state.customFoods) ? d.state.customFoods : [];
+      host.updateLinkResults(renderLinkResults(listLocalFoods(value, customFoods, FoodDB, LINK_LIMIT), value));
+    }
+    return true;
+  }
+
+  return {
+    TABS: TABS,
+    createResolver: createResolver,
+    listLocalFoods: listLocalFoods,
+    withAlias: withAlias,
+    stripAliasFromOthers: stripAliasFromOthers,
+    applyUnitWeight: applyUnitWeight,
+    buildFoodFromDraft: buildFoodFromDraft,
+    buildFoodFromManual: buildFoodFromManual,
+    buildFoodFromBuiltin: buildFoodFromBuiltin,
+    commitFood: commitFood,
+    renderItemReview: renderItemReview,
+    renderResolverSection: renderResolverSection,
+    renderPanel: renderPanel,
+    handleAction: handleAction,
+    handleInput: handleInput
+  };
+});
+
+</script>
+  <script>
 /* src/ui/modals.js */
 (function (root, factory) {
   'use strict';
@@ -31048,12 +31991,48 @@
     return null;
   }
 
+  function getResolver(deps) {
+    var g = (typeof window !== 'undefined' && window.EIPCS) ? window.EIPCS
+      : ((typeof globalThis !== 'undefined' && globalThis.EIPCS) ? globalThis.EIPCS : null);
+    var R = (deps && deps.FoodResolver) || (g && g.FoodResolver) || null;
+    return R && typeof R.renderResolverSection === 'function' ? R : null;
+  }
+
+  function resolverSectionHtml(modalState, deps) {
+    var R = getResolver(deps);
+    return R && typeof R.renderResolverSection === 'function' ? R.renderResolverSection(modalState, deps) : '';
+  }
+
+  // The resolver cards / "Se ignoró" hints already say what was not recognized: drop the generic
+  // parser warnings that would repeat it (only when every unknown word is covered by them).
+  function visibleWarnings(pr, modalState, deps) {
+    var warnings = (pr && Array.isArray(pr.warnings)) ? pr.warnings : [];
+    if (!pr || !getResolver(deps) || (modalState && modalState.manualMode)) return warnings;
+    var segs = Array.isArray(pr.unrecognizedSegments) ? pr.unrecognizedSegments : [];
+    var covered = {};
+    segs.forEach(function (sg) { String(sg.phrase || '').split(' ').forEach(function (w) { covered[w] = true; }); });
+    (Array.isArray(pr.items) ? pr.items : []).forEach(function (it) {
+      (Array.isArray(it.ignoredWords) ? it.ignoredWords : []).forEach(function (w) { covered[w] = true; });
+    });
+    var allCovered = (Array.isArray(pr.unrecognizedTokens) ? pr.unrecognizedTokens : []).every(function (t) { return covered[t]; });
+    return warnings.filter(function (w) {
+      if (allCovered && w.indexOf('Términos no reconocidos') === 0) return false;
+      if (segs.length > 0 && w.indexOf('No se reconoció ningún alimento válido') === 0) return false;
+      return true;
+    });
+  }
+
+  function itemReviewHtml(item, idx, modalState, deps) {
+    var R = getResolver(deps);
+    return R && typeof R.renderItemReview === 'function' ? R.renderItemReview(item, idx, modalState && modalState.resolver) : '';
+  }
+
   function renderMealParsePreviewInner(modalState, deps) {
     var fmt = getFmt(deps);
     var esc = fmt.escapeHtml;
     var pr = modalState && modalState.parseResult ? modalState.parseResult : null;
     var effective = computeEffectiveMacros(modalState);
-    var warnings = (pr && Array.isArray(pr.warnings)) ? pr.warnings : [];
+    var warnings = visibleWarnings(pr, modalState, deps);
 
     var warningsHtml = '';
     if (warnings.length > 0 && !(modalState && modalState.manualMode)) {
@@ -31070,6 +32049,7 @@
         '<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">' +
           '<p class="text-xs text-slate-500">Describe los ingredientes con cantidades y pulsa <strong>Analizar alimentos</strong> para obtener el desglose nutricional.</p>' +
           warningsHtml +
+          resolverSectionHtml(modalState, deps) +
         '</div>'
       );
     }
@@ -31079,12 +32059,13 @@
 
     var itemsHtml = '';
     if (pr && Array.isArray(pr.items) && pr.items.length > 0) {
-      var rows = pr.items.map(function (item) {
+      var rows = pr.items.map(function (item, idx) {
         return (
           '<li data-testid="parsed-item-row" class="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0 text-xs">' +
             '<div class="min-w-0">' +
               '<span class="font-semibold text-slate-800">' + esc(item.foodName || item.rawSegment) + '</span>' +
               (item.quantityDisplay ? ' <span class="text-slate-500">(' + esc(item.quantityDisplay) + ')</span>' : '') +
+              ' ' + itemReviewHtml(item, idx, modalState, deps) +
             '</div>' +
             '<div class="flex items-center gap-2 text-[11px] font-medium text-slate-600 shrink-0">' +
               '<span class="font-bold text-slate-900">' + fmt.formatThousandsES(item.kcal) + ' kcal</span>' +
@@ -31095,7 +32076,7 @@
           '</li>'
         );
       }).join('');
-      itemsHtml = '<ul class="divide-y divide-slate-100 mb-3 max-h-40 overflow-y-auto">' + rows + '</ul>';
+      itemsHtml = '<ul class="divide-y divide-slate-100 mb-3 max-h-48 overflow-y-auto">' + rows + '</ul>';
     }
 
     var cookingHtml = '';
@@ -31135,6 +32116,7 @@
           '</div>' +
         '</div>' +
         warningsHtml +
+        resolverSectionHtml(modalState, deps) +
       '</div>'
     );
   }
@@ -31144,7 +32126,7 @@
     var esc = fmt.escapeHtml;
     var pr = modalState && modalState.parseResult ? modalState.parseResult : null;
     var effective = computeEffectiveMacros(modalState);
-    var warnings = (pr && Array.isArray(pr.warnings)) ? pr.warnings : [];
+    var warnings = visibleWarnings(pr, modalState, deps);
 
     // Crucial invariant: when there is NO valid parse and manual mode is OFF,
     // do NOT emit a misleading "kcal" placeholder string.
@@ -31160,6 +32142,7 @@
         '<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">' +
           '<p class="text-xs text-slate-500">Escribe ingredientes con cantidades (ej.: «180 g pechuga de pollo con 150 g arroz blanco») para calcular la nutrición automáticamente.</p>' +
           warnBlock +
+          resolverSectionHtml(modalState, deps) +
         '</div>'
       );
     }
@@ -31170,11 +32153,11 @@
     var itemsHtml = '';
     if (pr && Array.isArray(pr.items) && pr.items.length > 0) {
       itemsHtml =
-        '<ul class="divide-y divide-slate-100 mb-2.5 max-h-36 overflow-y-auto">' +
-          pr.items.map(function (item) {
+        '<ul class="divide-y divide-slate-100 mb-2.5 max-h-48 overflow-y-auto">' +
+          pr.items.map(function (item, idx) {
             return (
-              '<li class="flex flex-wrap items-center justify-between gap-2 py-1 text-xs">' +
-                '<span class="font-medium text-slate-800">' + esc(item.foodName || item.rawSegment) + (item.quantityDisplay ? ' <span class="text-slate-500">(' + esc(item.quantityDisplay) + ')</span>' : '') + '</span>' +
+              '<li data-testid="dish-parsed-item-row" class="flex flex-wrap items-center justify-between gap-2 py-1 text-xs">' +
+                '<span class="font-medium text-slate-800">' + esc(item.foodName || item.rawSegment) + (item.quantityDisplay ? ' <span class="text-slate-500">(' + esc(item.quantityDisplay) + ')</span>' : '') + ' ' + itemReviewHtml(item, idx, modalState, deps) + '</span>' +
                 '<span class="text-[11px] font-semibold text-slate-600">' + fmt.formatThousandsES(item.kcal) + ' kcal · P ' + Math.round(Number(item.prot) || 0) + 'g · C ' + Math.round(Number(item.carbs) || 0) + 'g · G ' + Math.round(Number(item.grasas) || 0) + 'g</span>' +
               '</li>'
             );
@@ -31197,6 +32180,7 @@
         '<div class="mb-2.5">' + fmt.renderMacroBadges(effective, false) + '</div>' +
         itemsHtml +
         warningsHtml +
+        resolverSectionHtml(modalState, deps) +
       '</div>'
     );
   }
@@ -32659,7 +33643,8 @@
       AuthModals: ns.AuthModals || {},
       Journal: ns.Journal || {},
       Finance: ns.Finance || {},
-      FoodImport: ns.FoodImport || {}
+      FoodImport: ns.FoodImport || {},
+      FoodResolver: ns.FoodResolver || {}
     };
   }
 
@@ -33582,6 +34567,8 @@
         Journal: mods.Journal,
         Finance: mods.Finance,
         FoodImport: mods.FoodImport,
+        FoodResolver: mods.FoodResolver,
+        FoodDB: FoodDB,
         NutritionParser: mods.NutritionParser,
         canScanBarcode: canScanBarcode()
       };
@@ -33942,6 +34929,91 @@
           errEl.textContent = '';
           errEl.className = 'hidden';
         }
+      }
+    }
+
+    // v1.7: re-parses the open meal editor / dish modal text (after a user food was added) and repaints.
+    function reanalyzeModal(ms) {
+      ensureCustomFoodsRegistered();
+      var text = String(ms.texto || '').trim();
+      var pr = (text && typeof NutritionParser.parseMealDescription === 'function')
+        ? NutritionParser.parseMealDescription(text)
+        : null;
+      ms.parseResult = pr;
+      ms.error = '';
+      if (pr && pr.isValid && !ms.manualMode) {
+        ms.manualMacros = {
+          prot: toNonNegInt(pr.macros.prot),
+          carbs: toNonNegInt(pr.macros.carbs),
+          grasas: toNonNegInt(pr.macros.grasas)
+        };
+      }
+    }
+
+    // Repaints the preview keeping focus/caret in whichever resolver input had it.
+    function repaintPreviewKeepingFocus(isDish) {
+      var active = document.activeElement;
+      var activeId = active && active.id && /^resolver-/.test(active.id) ? active.id : '';
+      var selStart = null;
+      var selEnd = null;
+      try {
+        if (activeId) { selStart = active.selectionStart; selEnd = active.selectionEnd; }
+      } catch (_e) { selStart = null; }
+      if (isDish) updateDishModalPreviewInPlace();
+      else updateMealEditorPreviewInPlace();
+      if (!activeId) return;
+      var again = document.getElementById(activeId);
+      if (!again) return;
+      again.focus();
+      try {
+        if (selStart !== null && typeof again.setSelectionRange === 'function') again.setSelectionRange(selStart, selEnd);
+      } catch (_e2) { /* inputs without selection (e.g. number) */ }
+    }
+
+    function getResolverHost() {
+      var isDish = !ui.mealEditor.open && ui.dishModal.open;
+      var ms = ui.mealEditor.open ? ui.mealEditor : (ui.dishModal.open ? ui.dishModal : null);
+      if (!ms) return null;
+      return {
+        modal: ms,
+        reanalyze: function () {
+          if (!ms.open) return;
+          reanalyzeModal(ms);
+          repaintPreviewKeepingFocus(isDish);
+        },
+        refresh: function () {
+          if (!ms.open) return;
+          repaintPreviewKeepingFocus(isDish);
+        },
+        updateLinkResults: function (html) {
+          var box = document.querySelector('#modal-root [data-testid="resolver-link-results"]');
+          if (box) box.innerHTML = html;
+        }
+      };
+    }
+
+    function buildResolverCtx() {
+      var c = buildFeatureCtx();
+      c.FoodImport = mods.FoodImport;
+      c.FoodDB = FoodDB;
+      c.Micronutrients = Micronutrients;
+      return c;
+    }
+
+    function handleResolverAction(action, el) {
+      var R = mods.FoodResolver;
+      if (!R || typeof R.handleAction !== 'function') return false;
+      try {
+        var handled = Boolean(R.handleAction(action, el, getResolverHost(), buildResolverCtx()));
+        if (action === 'resolver-open' || action === 'resolver-tab') {
+          var panel = document.querySelector('#modal-root [data-testid="resolver-panel"]');
+          if (panel && typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+        return handled;
+      } catch (err) {
+        if (root && root.console && typeof root.console.error === 'function') root.console.error('[EIPCS] resolver', err);
+        showToast('Se ha producido un error inesperado');
+        return true;
       }
     }
 
@@ -35850,6 +36922,12 @@
     // Escape key closes open modals; ArrowLeft/ArrowRight navigate lightbox
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        var escHost = getResolverHost();
+        if (escHost && escHost.modal.resolver) {
+          escHost.modal.resolver = null;
+          escHost.refresh();
+          return;
+        }
         closeAllCustomModals();
         closeResetModal();
         return;
@@ -36383,6 +37461,10 @@
         var btn = e.target.closest('[data-action]');
         if (!btn) return;
         var action = btn.dataset.action;
+        if (action && action.indexOf('resolver-') === 0 && action !== 'resolver-input') {
+          handleResolverAction(action, btn);
+          return;
+        }
         if (routeFeatureEvent('click', btn, action)) return;
 
         // Account & Cloud Modal clicks
@@ -36642,10 +37724,25 @@
         }
       });
 
+      modalRoot.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        var el = e.target;
+        var enterAction = el && el.dataset ? el.dataset.resolverEnter : '';
+        if (!enterAction) return;
+        e.preventDefault();
+        handleResolverAction(enterAction, el);
+      });
+
       modalRoot.addEventListener('input', function (e) {
         var el = e.target;
         if (!el || !el.dataset) return;
         var action = el.dataset.action;
+        if (action === 'resolver-input') {
+          if (mods.FoodResolver && typeof mods.FoodResolver.handleInput === 'function') {
+            mods.FoodResolver.handleInput(el, getResolverHost(), getDeps());
+          }
+          return;
+        }
         if (routeFeatureEvent('input', el, action)) return;
 
         if (action === 'cloud-config-input') {
