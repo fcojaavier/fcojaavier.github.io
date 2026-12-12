@@ -35742,10 +35742,10 @@
             mealKey,
             { Calculator: Calculator, NutritionParser: mods.NutritionParser, FoodDB: FoodDB }
           );
-          state = State.consumeStockForMeal(state, mealRef, needs);
+          state = preserveRuntimeFields(State.consumeStockForMeal(state, mealRef, needs), state);
         }
       } else if (typeof State.restoreStockForMeal === 'function') {
-        state = State.restoreStockForMeal(state, mealRef);
+        state = preserveRuntimeFields(State.restoreStockForMeal(state, mealRef), state);
       }
     }
 
@@ -35775,7 +35775,7 @@
 
     function addPrepComponentToStock(weekKey, dayId, comp) {
       if (!comp || typeof State.addSessionStock !== 'function') return;
-      state = State.addSessionStock(state, {
+      state = preserveRuntimeFields(State.addSessionStock(state, {
         weekKey: weekKey,
         dayId: dayId,
         componentId: comp.id,
@@ -35784,7 +35784,7 @@
         freezeGrams: comp.freezeGrams,
         fridgeDays: comp.fridgeDays,
         madeOn: localTodayIso()
-      });
+      }), state);
     }
 
     function formatPrepTimerMs(ms) {
@@ -37460,14 +37460,14 @@
       if (!rDias.ok) { ui.goalsModal.error = rDias.error; updateGoalsErrorInPlace(); return; }
 
       if (typeof State.setUserGoals === 'function') {
-        state = State.setUserGoals(state, {
+        state = preserveRuntimeFields(State.setUserGoals(state, {
           kcal: rKcal.value,
           prot: rProt.value,
           carbs: rCarbs.value,
           grasas: rGrasas.value,
           pasos: rPasos.value,
           diasEntreno: rDias.value
-        });
+        }), state);
       }
 
       ui.goalsModal.open = false;
@@ -37479,7 +37479,7 @@
 
     function handleGoalsReset() {
       if (typeof State.resetUserGoals === 'function') {
-        state = State.resetUserGoals(state);
+        state = preserveRuntimeFields(State.resetUserGoals(state), state);
       }
       ui.goalsModal.open = false;
       persist();
@@ -37625,7 +37625,7 @@
       }
 
       if (typeof State.upsertProgressReview === 'function') {
-        state = State.upsertProgressReview(state, payload);
+        state = preserveRuntimeFields(State.upsertProgressReview(state, payload), state);
       }
 
       ui.reviewModal.open = false;
@@ -38562,9 +38562,9 @@
       };
 
       if (typeof State.applyRandomPlan === 'function') {
-        state = State.applyRandomPlan(state, res.randomPlan, {
+        state = preserveRuntimeFields(State.applyRandomPlan(state, res.randomPlan, {
           clearCompleted: Boolean(options.clearCompleted)
-        });
+        }), state);
       }
 
       state.activeTab = 'semanal';
@@ -38653,7 +38653,7 @@
           : [];
 
         if (typeof State.resetSelectiveState === 'function') {
-          state = State.resetSelectiveState(state, flags);
+          state = preserveRuntimeFields(State.resetSelectiveState(state, flags), state);
         }
         for (var jr = 0; jr < journalCoversBeforeReset.length; jr++) {
           delete photoUrls[journalCoversBeforeReset[jr]];
@@ -38942,7 +38942,7 @@
           var prepDay = btn.dataset.day || '';
           var prepComp = btn.dataset.comp || '';
           if (typeof State.togglePrepDone === 'function') {
-            state = State.togglePrepDone(state, prepWeek, prepDay, prepComp);
+            state = preserveRuntimeFields(State.togglePrepDone(state, prepWeek, prepDay, prepComp), state);
             var isNowDone = Boolean(
               state.prep &&
               state.prep.done &&
@@ -38956,7 +38956,7 @@
                 addPrepComponentToStock(prepWeek, prepDay, prepCompObj);
               }
             } else if (typeof State.removeSessionStock === 'function') {
-              state = State.removeSessionStock(state, prepWeek, prepDay, prepComp);
+              state = preserveRuntimeFields(State.removeSessionStock(state, prepWeek, prepDay, prepComp), state);
             }
             persist();
             render();
@@ -38975,7 +38975,7 @@
           var adjId = btn.dataset.id || '';
           var adjDelta = Number(btn.dataset.delta);
           if (adjId && typeof State.adjustStockGrams === 'function') {
-            state = State.adjustStockGrams(state, adjId, adjDelta);
+            state = preserveRuntimeFields(State.adjustStockGrams(state, adjId, adjDelta), state);
             persist();
             render();
             try {
@@ -38990,7 +38990,7 @@
         if (action === 'prep-stock-freeze') {
           var frzId = btn.dataset.id || '';
           if (frzId && typeof State.moveStockToFreezer === 'function') {
-            state = State.moveStockToFreezer(state, frzId, localTodayIso());
+            state = preserveRuntimeFields(State.moveStockToFreezer(state, frzId, localTodayIso()), state);
             persist();
             render();
             showToast('Movido al congelador');
@@ -39000,7 +39000,7 @@
         if (action === 'prep-stock-remove') {
           var remId = btn.dataset.id || '';
           if (remId && typeof State.removePrepStockItem === 'function') {
-            state = State.removePrepStockItem(state, remId);
+            state = preserveRuntimeFields(State.removePrepStockItem(state, remId), state);
             persist();
             render();
             showToast('Quitado del stock');
@@ -39111,7 +39111,7 @@
               var comp = finSession.components[fc];
               if (!comp || comp.done) continue;
               if (typeof State.togglePrepDone === 'function') {
-                state = State.togglePrepDone(state, finWeek, finDay, comp.id);
+                state = preserveRuntimeFields(State.togglePrepDone(state, finWeek, finDay, comp.id), state);
               }
               addPrepComponentToStock(finWeek, finDay, comp);
               addedCount++;
@@ -39147,7 +39147,7 @@
             } else {
               days.push(cdDay);
             }
-            state = State.setPrepCookDays(state, days, cdWeek);
+            state = preserveRuntimeFields(State.setPrepCookDays(state, days, cdWeek), state);
             persist();
             render();
             try {
@@ -39163,9 +39163,9 @@
           var sdWeek = btn.dataset.week || '';
           if (typeof State.getPrepCookDays === 'function' && typeof State.setPrepCookDays === 'function') {
             var defaultDays = State.getPrepCookDays(state, sdWeek);
-            state = State.setPrepCookDays(state, defaultDays);
+            state = preserveRuntimeFields(State.setPrepCookDays(state, defaultDays), state);
             if (typeof State.clearPrepWeekCookDays === 'function') {
-              state = State.clearPrepWeekCookDays(state, sdWeek);
+              state = preserveRuntimeFields(State.clearPrepWeekCookDays(state, sdWeek), state);
             }
             persist();
             render();
@@ -39175,7 +39175,7 @@
         if (action === 'prep-reset-week') {
           var rwWeek = btn.dataset.week || '';
           if (typeof State.clearPrepWeekCookDays === 'function') {
-            state = State.clearPrepWeekCookDays(state, rwWeek);
+            state = preserveRuntimeFields(State.clearPrepWeekCookDays(state, rwWeek), state);
             persist();
             render();
           }
@@ -39343,7 +39343,7 @@
         if (routeFeatureEvent('change', el, el.dataset ? el.dataset.action : '')) return;
         if (el.dataset && el.dataset.prepMinutes) {
           if (typeof State.setPrepSessionMinutes === 'function') {
-            state = State.setPrepSessionMinutes(state, Number(el.value));
+            state = preserveRuntimeFields(State.setPrepSessionMinutes(state, Number(el.value)), state);
             persist();
             render();
             try {
