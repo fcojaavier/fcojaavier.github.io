@@ -275,9 +275,9 @@
         </button>
         <button data-tab="reglas" data-testid="tab-reglas" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-semibold rounded-t-xl border-b-2 transition-all flex items-center gap-2">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
           </svg>
-          Reglas y Batch Cooking
+          Plan de Acción
         </button>
         <button data-tab="progreso" data-testid="tab-progreso" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-semibold rounded-t-xl border-b-2 transition-all flex items-center gap-2">
           <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -409,8 +409,8 @@
         <label class="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
           <input id="reset-batch" type="checkbox" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500" />
           <div class="text-sm">
-            <span class="font-semibold text-slate-800 block">Checklist de Batch Cooking</span>
-            <span class="text-xs text-slate-500">Desmarca las preparaciones exprés del domingo/lunes.</span>
+            <span class="font-semibold text-slate-800 block">Checklist del Plan de Acción</span>
+            <span class="text-xs text-slate-500">Desmarca las preparaciones hechas en el Plan de Acción.</span>
           </div>
         </label>
         <label class="flex items-center gap-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
@@ -1357,84 +1357,13 @@
     }
   ];
 
-  const BATCH_COOKING_TAREAS = [
-    {
-      id: 'sofrito',
-      titulo: 'Sofrito base en táper',
-      detalle: 'Pochar 3 cebollas, 3 pimientos y 2 zanahorias picadas/ralladas (incluidos los macarrones).'
-    },
-    {
-      id: 'pure',
-      titulo: 'Puré suave de calabacín y zanahoria',
-      detalle: 'Cocer 2 calabacines con 2 zanahorias, 1 patata y 2 quesitos light para las cenas de Mar y Dom.'
-    },
-    {
-      id: 'champinones',
-      titulo: 'Champiñones laminados listos',
-      detalle: 'Guardar limpios y listos en la nevera para el pollo al ajillo de Martes y Domingo.'
-    }
-  ];
-
-  const REGLAS_PRACTICAS = [
-    {
-      id: 'batch-cooking',
-      numero: 1,
-      etiqueta: 'Regla 1 · 20 minutos',
-      titulo: 'Batch cooking exprés',
-      destacado: '20 min el domingo o lunes:',
-      cuerpo: 'pocha 3 cebollas, 3 pimientos y 2 zanahorias picadas/ralladas para el sofrito base (incluidos los macarrones); cuece 2 calabacines con 2 zanahorias, 1 patata y 2 quesitos light para dejar listo el puré de calabacín y zanahoria; guarda listos los champiñones laminados para el pollo al ajillo.',
-      descripcion: '20 min el domingo o lunes: pocha 3 cebollas, 3 pimientos y 2 zanahorias picadas/ralladas para el sofrito base (incluidos los macarrones); cuece 2 calabacines con 2 zanahorias, 1 patata y 2 quesitos light para dejar listo el puré de calabacín y zanahoria; guarda listos los champiñones laminados para el pollo al ajillo.',
-      color: 'emerald',
-      icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
-      hasChecklist: true,
-      layoutSpan: 'lg:row-span-2'
-    },
-    {
-      id: 'anti-antojos',
-      numero: 2,
-      etiqueta: 'Regla 2 · Post-Entreno',
-      titulo: 'Protocolo anti-antojos',
-      descripcion: "Nunca vayas al súper al salir del gym. Toma tu opción elegida de post-entreno (yogur '+Proteínas' con nueces de pecán o queso fresco batido 0% con frutos secos) nada más bajar de la cinta.",
-      color: 'rose',
-      icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
-      hasChecklist: false
-    },
-    {
-      id: 'cinta-inclinada',
-      numero: 3,
-      etiqueta: 'Regla 3 · 7.500 pasos diarios',
-      titulo: 'Cinta inclinada',
-      descripcion: '2–4% de inclinación a 5,0–5,5 km/h (25–30 min los días de torso y 15–20 min los días de pierna) para sumar tus 7.500 pasos diarios sin disparar el estrés.',
-      color: 'indigo',
-      icon: 'M13 7h8m0 0v8m0-8l-8 8-4-4-6 6',
-      hasChecklist: false,
-      subBloques: [
-        { titulo: 'Días de Torso (Jue, Sáb)', detalle: '25–30 min · 2–4% incl.', color: 'indigo' },
-        { titulo: 'Días de Pierna (Mar, Vie)', detalle: '15–20 min · 2–4% incl.', color: 'sky' }
-      ]
-    },
-    {
-      id: 'opciones-equivalentes',
-      numero: 4,
-      etiqueta: 'Regla 4 · Flexibilidad total',
-      titulo: 'Opciones equivalentes (A / B)',
-      descripcion: 'En Desayuno, Pre-Entreno y Post-Entreno puedes elegir libremente Opción A u Opción B en cada día porque son equivalentes en calorías y proteína.',
-      color: 'amber',
-      icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4',
-      hasChecklist: false,
-      layoutSpan: 'lg:col-span-2'
-    }
-  ];
-
   return {
     DAILY_KCAL_TARGET,
     MEAL_CATEGORIES,
     PLAN_SEMANAL,
     PARAMETROS_REF,
     MERCADONA_SECCIONES,
-    MERCADONA_ITEMS,
-    BATCH_COOKING_TAREAS,
-    REGLAS_PRACTICAS
+    MERCADONA_ITEMS
   };
 });
 
@@ -14713,6 +14642,13 @@
   const VALID_TABS = new Set(['semanal', 'catalogo', 'macros', 'mercadona', 'reglas', 'progreso', 'diario', 'finanzas']);
   const VALID_SUBVIEWS = new Set(['timeline', 'grid']);
   const VALID_DAY_IDS = new Set(['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo']);
+  const DAY_ORDER = Array.from(VALID_DAY_IDS);
+  const DEFAULT_PREP_COOK_DAYS = Object.freeze(['martes', 'jueves', 'sabado', 'domingo']);
+  const PREP_WEEK_KEY_RE = /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/;
+  const PREP_COMPONENT_ID_RE = /^[a-z0-9_-]{1,64}$/;
+  const VALID_PREP_STOCK_PLACES = new Set(['nevera', 'congelador']);
+  const MAX_PREP_WEEKS = 26;
+  const MAX_PREP_STOCK_ITEMS = 200;
   const VALID_DAY_FILTERS = new Set(['all', 'entreno', 'descanso']);
   const VALID_CHART_MODES = new Set(['kcal', 'macros']);
   const VALID_MEAL_KEYS = new Set(['desayuno', 'comida', 'pre', 'post', 'cena']);
@@ -14847,6 +14783,16 @@
     return sanitizeFeature('FoodImport', 'sanitizeCustomFoods', raw, function () { return []; }, Array.isArray);
   }
 
+  function createDefaultPrep() {
+    return {
+      cookDays: DEFAULT_PREP_COOK_DAYS.slice(),
+      weekCookDays: {},
+      sessionMinutes: 60,
+      done: {},
+      stock: []
+    };
+  }
+
   function createDefaultState() {
     return {
       version: STATE_VERSION,
@@ -14880,6 +14826,7 @@
       journal: createDefaultJournal(),
       finance: createDefaultFinance(),
       customFoods: [],
+      prep: createDefaultPrep(),
       updatedAt: null
     };
   }
@@ -15289,6 +15236,168 @@
     return sortReviewsAsc(out);
   }
 
+  function isValidPrepWeekKey(val) {
+    return typeof val === 'string' && PREP_WEEK_KEY_RE.test(val);
+  }
+
+  function isValidPrepComponentId(val) {
+    return typeof val === 'string' && PREP_COMPONENT_ID_RE.test(val);
+  }
+
+  function keepRecentWeekKeys(keys) {
+    return keys.slice().sort(function (a, b) {
+      return a > b ? -1 : (a < b ? 1 : 0);
+    }).slice(0, MAX_PREP_WEEKS);
+  }
+
+  function sanitizePrepDayIds(raw, fallback) {
+    if (!Array.isArray(raw)) {
+      return (fallback || DEFAULT_PREP_COOK_DAYS).slice();
+    }
+    const seen = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      if (VALID_DAY_IDS.has(raw[i])) {
+        seen.add(raw[i]);
+      }
+    }
+    const out = [];
+    for (let i = 0; i < DAY_ORDER.length; i++) {
+      if (seen.has(DAY_ORDER[i])) {
+        out.push(DAY_ORDER[i]);
+      }
+    }
+    return out;
+  }
+
+  function sanitizePrepWeekCookDays(raw) {
+    if (!isPlainObject(raw)) return {};
+    const validKeys = [];
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (isValidPrepWeekKey(k) && Array.isArray(raw[k])) {
+        validKeys.push(k);
+      }
+    }
+    const kept = keepRecentWeekKeys(validKeys);
+    const out = {};
+    for (let i = 0; i < kept.length; i++) {
+      const k = kept[i];
+      out[k] = sanitizePrepDayIds(raw[k], DEFAULT_PREP_COOK_DAYS);
+    }
+    return out;
+  }
+
+  function sanitizePrepSessionMinutes(val) {
+    if (typeof val === 'string' && !val.trim()) return 60;
+    if (typeof val === 'object') return 60;
+    return clampIntWithFallback(val, 15, 240, 60);
+  }
+
+  function sanitizePrepDone(raw) {
+    if (!isPlainObject(raw)) return {};
+    const cleanedWeeks = {};
+    const validWeekKeys = [];
+    const weekKeys = Object.keys(raw);
+    for (let i = 0; i < weekKeys.length; i++) {
+      const wk = weekKeys[i];
+      if (!isValidPrepWeekKey(wk) || !isPlainObject(raw[wk])) continue;
+      const weekMap = {};
+      const dayKeys = Object.keys(raw[wk]);
+      for (let j = 0; j < dayKeys.length; j++) {
+        const dayId = dayKeys[j];
+        if (!VALID_DAY_IDS.has(dayId) || !isPlainObject(raw[wk][dayId])) continue;
+        const dayMap = {};
+        const compKeys = Object.keys(raw[wk][dayId]);
+        for (let c = 0; c < compKeys.length; c++) {
+          const compId = compKeys[c];
+          if (isValidPrepComponentId(compId) && raw[wk][dayId][compId] === true) {
+            dayMap[compId] = true;
+          }
+        }
+        if (Object.keys(dayMap).length > 0) {
+          weekMap[dayId] = dayMap;
+        }
+      }
+      if (Object.keys(weekMap).length > 0) {
+        cleanedWeeks[wk] = weekMap;
+        validWeekKeys.push(wk);
+      }
+    }
+    const kept = keepRecentWeekKeys(validWeekKeys);
+    const out = {};
+    for (let i = 0; i < kept.length; i++) {
+      out[kept[i]] = cleanedWeeks[kept[i]];
+    }
+    return out;
+  }
+
+  function sanitizePrepStockItem(raw) {
+    if (!isPlainObject(raw)) return null;
+    if (typeof raw.id !== 'string') return null;
+    const id = raw.id.trim();
+    if (!id || id.length > 64) return null;
+    if (!isValidPrepComponentId(raw.componentId)) return null;
+    if (typeof raw.name !== 'string') return null;
+    const name = raw.name.trim().slice(0, 80).trim();
+    if (!name) return null;
+    if (
+      raw.grams === null ||
+      raw.grams === undefined ||
+      raw.grams === '' ||
+      typeof raw.grams === 'boolean' ||
+      typeof raw.grams === 'object' ||
+      (typeof raw.grams === 'string' && !raw.grams.trim())
+    ) {
+      return null;
+    }
+    const rawGrams = Number(raw.grams);
+    if (!Number.isFinite(rawGrams) || rawGrams < 0) return null;
+    const grams = Math.round(rawGrams) === 0 ? 0 : Math.round(rawGrams);
+    if (!VALID_PREP_STOCK_PLACES.has(raw.place)) return null;
+    const madeOn = typeof raw.madeOn === 'string' ? raw.madeOn.trim() : '';
+    const useBy = typeof raw.useBy === 'string' ? raw.useBy.trim() : '';
+    if (!isValidIsoDate(madeOn) || !isValidIsoDate(useBy) || useBy < madeOn) return null;
+    return {
+      id: id,
+      componentId: raw.componentId,
+      name: name,
+      grams: grams,
+      place: raw.place,
+      madeOn: madeOn,
+      useBy: useBy
+    };
+  }
+
+  function sanitizePrepStock(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seenIds = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      const clean = sanitizePrepStockItem(raw[i]);
+      if (!clean || seenIds.has(clean.id)) continue;
+      seenIds.add(clean.id);
+      out.push(clean);
+    }
+    if (out.length > MAX_PREP_STOCK_ITEMS) {
+      return out.slice(out.length - MAX_PREP_STOCK_ITEMS);
+    }
+    return out;
+  }
+
+  function sanitizePrep(raw) {
+    if (!isPlainObject(raw)) {
+      return createDefaultPrep();
+    }
+    return {
+      cookDays: sanitizePrepDayIds(raw.cookDays, DEFAULT_PREP_COOK_DAYS),
+      weekCookDays: sanitizePrepWeekCookDays(raw.weekCookDays),
+      sessionMinutes: sanitizePrepSessionMinutes(raw.sessionMinutes),
+      done: sanitizePrepDone(raw.done),
+      stock: sanitizePrepStock(raw.stock)
+    };
+  }
+
   /**
    * Migrates v1 (or partial/corrupted) state cleanly to v2 without throwing.
    */
@@ -15357,6 +15466,7 @@
       journal: sanitizeJournal(parsed.journal),
       finance: sanitizeFinance(parsed.finance),
       customFoods: sanitizeCustomFoodsList(parsed.customFoods),
+      prep: sanitizePrep(parsed.prep),
       updatedAt: sanitizeIsoTimestamp(parsed.updatedAt)
     };
   }
@@ -15687,6 +15797,7 @@
     }
     if (f.batch) {
       next.batchDone = {};
+      next.prep.done = {};
     }
     if (f.shop) {
       next.shopChecked = {};
@@ -15837,6 +15948,108 @@
     return sanitizeCustomDishes(Array.from(byId.values()));
   }
 
+  function setPrepCookDays(state, dayIds, weekKey) {
+    const next = cloneState(state);
+    if (weekKey === undefined || weekKey === null) {
+      next.prep.cookDays = sanitizePrepDayIds(dayIds, DEFAULT_PREP_COOK_DAYS);
+      return next;
+    }
+    if (!isValidPrepWeekKey(weekKey)) {
+      return next;
+    }
+    next.prep.weekCookDays[weekKey] = sanitizePrepDayIds(dayIds, DEFAULT_PREP_COOK_DAYS);
+    next.prep.weekCookDays = sanitizePrepWeekCookDays(next.prep.weekCookDays);
+    return next;
+  }
+
+  function clearPrepWeekCookDays(state, weekKey) {
+    const next = cloneState(state);
+    if (!isValidPrepWeekKey(weekKey) || !Object.prototype.hasOwnProperty.call(next.prep.weekCookDays, weekKey)) {
+      return next;
+    }
+    delete next.prep.weekCookDays[weekKey];
+    return next;
+  }
+
+  function getPrepCookDays(state, weekKey) {
+    const prep = isPlainObject(state) && isPlainObject(state.prep) ? sanitizePrep(state.prep) : createDefaultPrep();
+    if (isValidPrepWeekKey(weekKey) && Object.prototype.hasOwnProperty.call(prep.weekCookDays, weekKey)) {
+      return prep.weekCookDays[weekKey].slice();
+    }
+    return prep.cookDays.slice();
+  }
+
+  function setPrepSessionMinutes(state, minutes) {
+    const next = cloneState(state);
+    next.prep.sessionMinutes = sanitizePrepSessionMinutes(minutes);
+    return next;
+  }
+
+  function togglePrepDone(state, weekKey, dayId, componentId) {
+    const next = cloneState(state);
+    if (!isValidPrepWeekKey(weekKey) || !VALID_DAY_IDS.has(dayId) || !isValidPrepComponentId(componentId)) {
+      return next;
+    }
+    const weekMap = next.prep.done[weekKey];
+    if (weekMap && weekMap[dayId] && weekMap[dayId][componentId] === true) {
+      delete weekMap[dayId][componentId];
+      if (Object.keys(weekMap[dayId]).length === 0) {
+        delete weekMap[dayId];
+      }
+      if (Object.keys(weekMap).length === 0) {
+        delete next.prep.done[weekKey];
+      }
+    } else {
+      if (!next.prep.done[weekKey]) {
+        next.prep.done[weekKey] = {};
+      }
+      if (!next.prep.done[weekKey][dayId]) {
+        next.prep.done[weekKey][dayId] = {};
+      }
+      next.prep.done[weekKey][dayId][componentId] = true;
+      next.prep.done = sanitizePrepDone(next.prep.done);
+    }
+    return next;
+  }
+
+  function upsertPrepStockItem(state, item) {
+    const next = cloneState(state);
+    const clean = sanitizePrepStockItem(item);
+    if (!clean) {
+      return next;
+    }
+    const stock = next.prep.stock.slice();
+    let replaced = false;
+    for (let i = 0; i < stock.length; i++) {
+      if (stock[i].id === clean.id) {
+        stock[i] = clean;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      stock.push(clean);
+    }
+    if (stock.length > MAX_PREP_STOCK_ITEMS) {
+      next.prep.stock = stock.slice(stock.length - MAX_PREP_STOCK_ITEMS);
+    } else {
+      next.prep.stock = stock;
+    }
+    return next;
+  }
+
+  function removePrepStockItem(state, id) {
+    const next = cloneState(state);
+    if (typeof id !== 'string' || !id.trim()) {
+      return next;
+    }
+    const targetId = id.trim();
+    next.prep.stock = next.prep.stock.filter(function (item) {
+      return item.id !== targetId;
+    });
+    return next;
+  }
+
   return {
     STORAGE_KEY: STORAGE_KEY,
     SHARED_DISHES_KEY: SHARED_DISHES_KEY,
@@ -15858,7 +16071,15 @@
     resetUserGoals: resetUserGoals,
     upsertProgressReview: upsertProgressReview,
     deleteProgressReview: deleteProgressReview,
-    resetSelectiveState: resetSelectiveState
+    resetSelectiveState: resetSelectiveState,
+    sanitizePrep: sanitizePrep,
+    setPrepCookDays: setPrepCookDays,
+    clearPrepWeekCookDays: clearPrepWeekCookDays,
+    getPrepCookDays: getPrepCookDays,
+    setPrepSessionMinutes: setPrepSessionMinutes,
+    togglePrepDone: togglePrepDone,
+    upsertPrepStockItem: upsertPrepStockItem,
+    removePrepStockItem: removePrepStockItem
   };
 });
 
@@ -16410,6 +16631,376 @@
   return {
     computeDynamicMercadonaList: computeDynamicMercadonaList,
     mapFoodToSection: mapFoodToSection
+  };
+});
+
+</script>
+  <script>
+/* src/core/prepPlanner.js */
+(function (root, factory) {
+  'use strict';
+  var calcMod = null;
+  var parserMod = null;
+  var foodDbMod = null;
+
+  if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+    try { calcMod = require('./calculator.js'); } catch (_e1) { calcMod = null; }
+    try { parserMod = require('../nutrition/nutritionParser.js'); } catch (_e2) { parserMod = null; }
+    try { foodDbMod = require('../nutrition/foodDatabase.js'); } catch (_e3) { foodDbMod = null; }
+  } else if (root && root.EIPCS) {
+    calcMod = root.EIPCS.Calculator || null;
+    parserMod = root.EIPCS.NutritionParser || null;
+    foodDbMod = root.EIPCS.FoodDB || null;
+  }
+
+  var api = factory(calcMod, parserMod, foodDbMod);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.PrepPlanner = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultCalc, DefaultParser, DefaultFoodDB) {
+  'use strict';
+
+  /**
+   * Plan de Acción: motor del «prep semanal».
+   * A partir de la semana real (plan aleatorio, cambios y opción A/B elegida) calcula qué
+   * componentes conviene preparar en lote, cuánto, en qué día de cocina, para qué comidas
+   * y cuánto aguantan. Es una función pura: no lee el DOM ni guarda nada.
+   */
+
+  const WEEK_DAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+  const DAY_SHORT = { lunes: 'Lun', martes: 'Mar', miercoles: 'Mié', jueves: 'Jue', viernes: 'Vie', sabado: 'Sáb', domingo: 'Dom' };
+  const DAY_NAMES = { lunes: 'Lunes', martes: 'Martes', miercoles: 'Miércoles', jueves: 'Jueves', viernes: 'Viernes', sabado: 'Sábado', domingo: 'Domingo' };
+  const DEFAULT_COOK_DAYS = ['martes', 'jueves', 'sabado', 'domingo'];
+  const DEFAULT_SESSION_MINUTES = 60;
+  const MEAL_ORDER = { desayuno: 0, comida: 1, pre: 2, post: 3, cena: 4 };
+  // Tiempo de enfriar, repartir y etiquetar al final de cada sesión.
+  const WRAP_UP_MINUTES = 5;
+
+  /**
+   * Componentes preparables en lote. Plazos de nevera conservadores (cocinados 3–4 días;
+   * arroz cocido 1 día por Bacillus cereus). Minutos para unos 500 g: active = trabajo
+   * con las manos; passive = horno o cazuela sin atención.
+   */
+  const PREP_COMPONENTS = [
+    { id: 'sofrito', name: 'Sofrito de cebolla y pimiento', foodIds: ['sofrito_verduras'], fridgeDays: 4, freezable: true, station: 'fogon', active: 15, passive: 20,
+      hint: 'Pica cebolla, pimiento y zanahoria y pocha a fuego lento.' },
+    { id: 'pure', name: 'Puré de calabacín y zanahoria', foodIds: ['pure_calabacin_zanahoria', 'pure_patata'], fridgeDays: 3, freezable: true, station: 'fogon', active: 10, passive: 20,
+      hint: 'Cuece la verdura troceada y tritura.' },
+    { id: 'champinones', name: 'Champiñones y setas salteados', foodIds: ['champinones', 'setas_shiitake', 'setas_ostra'], fridgeDays: 3, freezable: false, station: 'fogon', active: 8, passive: 8,
+      hint: 'Lamina y saltea con ajo.' },
+    { id: 'verdura_asada', name: 'Verdura asada o al vapor', foodIds: ['brocoli', 'coliflor', 'judias_verdes', 'calabacin', 'berenjena', 'pimiento', 'verduras_salteadas'], fridgeDays: 4, freezable: false, station: 'horno', active: 8, passive: 25,
+      hint: 'Trocea y hornea en bandeja (o cuece al vapor).' },
+    { id: 'pollo', name: 'Pollo o pavo cocinado', foodIds: ['pechuga_pollo', 'muslo_pollo', 'contramuslo_pollo', 'pollo_mechado', 'muslo_pavo', 'carne_picada_pollo'], fridgeDays: 3, freezable: true, station: 'horno', active: 5, passive: 25,
+      hint: 'Sazona y hornea o haz a la plancha; deja enfriar antes de cortar.' },
+    { id: 'carne', name: 'Carne picada o guiso de ternera', foodIds: ['carne_picada_ternera_magra', 'carne_picada_ternera', 'carne_picada_mixta', 'carne_picada_cerdo', 'ternera_guisar', 'albondigas_pavo_frescas'], fridgeDays: 3, freezable: true, station: 'fogon', active: 5, passive: 15,
+      hint: 'Dora la carne y guisa con el sofrito o tomate.' },
+    { id: 'legumbres', name: 'Legumbres guisadas', foodIds: ['garbanzos', 'lentejas', 'lentejas_rojas', 'alubias_blancas', 'alubias_pintas', 'alubias_rojas', 'alubias_negras'], fridgeDays: 4, freezable: true, station: 'fogon', active: 5, passive: 15,
+      hint: 'Escurre y guisa con el sofrito.' },
+    { id: 'tuberculo', name: 'Patata o boniato cocidos', foodIds: ['patata', 'patata_asada', 'boniato'], fridgeDays: 3, freezable: false, station: 'horno', active: 5, passive: 25,
+      hint: 'Cuece o asa con piel; pela al servir.' },
+    { id: 'pasta', name: 'Pasta, quinoa o cuscús cocidos', foodIds: ['pasta_integral', 'pasta_blanca', 'pasta_lentejas', 'pasta_sarraceno', 'pasta_guisantes', 'quinoa', 'cuscus'], fridgeDays: 3, freezable: false, station: 'fogon', active: 2, passive: 12,
+      hint: 'Cuece al dente y enfría con un chorrito de aceite.' },
+    { id: 'arroz', name: 'Arroz cocido', foodIds: ['arroz_blanco', 'arroz_basmati', 'arroz_integral', 'arroz_salvaje'], fridgeDays: 1, freezable: true, station: 'fogon', active: 2, passive: 18,
+      hint: 'Cuece, enfría rápido y a la nevera antes de 1 h.' }
+  ];
+
+  // Lo que no se adelanta: se cocina el mismo día (pescado fresco, hamburguesas).
+  const SAME_DAY_FOOD_IDS = new Set(['merluza', 'bacalao', 'dorada', 'lubina', 'salmonete', 'salmon', 'atun_fresco', 'gambas',
+    'hamburguesa_ternera', 'hamburguesa_pavo_fresca', 'hamburguesa_cerdo', 'hamburguesa_vegana']);
+
+  const COMPONENT_BY_FOOD = (function () {
+    const map = {};
+    for (let i = 0; i < PREP_COMPONENTS.length; i++) {
+      const comp = PREP_COMPONENTS[i];
+      for (let j = 0; j < comp.foodIds.length; j++) map[comp.foodIds[j]] = comp;
+    }
+    return map;
+  })();
+
+  function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  /** Clave de semana ISO-8601 («2026-W50») de una fecha local «YYYY-MM-DD». */
+  function isoWeekKey(isoDate) {
+    const m = typeof isoDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate) : null;
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (isNaN(d.getTime()) || d.getUTCMonth() !== Number(m[2]) - 1) return null;
+    const dow = d.getUTCDay() || 7; // lunes = 1 … domingo = 7
+    d.setUTCDate(d.getUTCDate() + 4 - dow); // jueves de esa semana
+    const year = d.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(year, 0, 1));
+    const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+    return year + '-W' + (week < 10 ? '0' + week : String(week));
+  }
+
+  /** Lunes «YYYY-MM-DD» de la semana de una fecha local. */
+  function weekMonday(isoDate) {
+    const m = typeof isoDate === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate) : null;
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (isNaN(d.getTime())) return null;
+    const dow = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() - (dow - 1));
+    return d.toISOString().slice(0, 10);
+  }
+
+  function normalizeDayList(list) {
+    if (!Array.isArray(list)) return null;
+    const seen = {};
+    for (let i = 0; i < list.length; i++) {
+      if (WEEK_DAYS.indexOf(list[i]) !== -1) seen[list[i]] = true;
+    }
+    return WEEK_DAYS.filter(function (d) { return seen[d]; });
+  }
+
+  /** Días de cocina efectivos de una semana: sustitución de esa semana o los de por defecto. */
+  function resolveCookDays(state, weekKey) {
+    const prep = state && isPlainObject(state.prep) ? state.prep : null;
+    if (prep && weekKey && isPlainObject(prep.weekCookDays) && Array.isArray(prep.weekCookDays[weekKey])) {
+      return { days: normalizeDayList(prep.weekCookDays[weekKey]), isOverride: true };
+    }
+    const base = prep ? normalizeDayList(prep.cookDays) : null;
+    return { days: base || DEFAULT_COOK_DAYS.slice(), isOverride: false };
+  }
+
+  function resolveSessionMinutes(state) {
+    const raw = state && isPlainObject(state.prep) ? Number(state.prep.sessionMinutes) : NaN;
+    if (!isFinite(raw)) return DEFAULT_SESSION_MINUTES;
+    return Math.min(240, Math.max(15, Math.round(raw)));
+  }
+
+  /** Minutos de un componente según los gramos: el trabajo activo crece con la cantidad. */
+  function componentMinutes(comp, grams) {
+    const extra = Math.max(0, (Number(grams) || 0) - 500) / 1000;
+    return { active: Math.round(comp.active * (1 + extra)), passive: comp.passive };
+  }
+
+  /**
+   * Duración estimada de una sesión: lo pasivo corre en paralelo con lo activo, así que
+   * dura lo mayor entre (suma de lo activo) y (la tarea pasiva más larga + su parte activa).
+   */
+  function estimateSessionMinutes(items) {
+    if (!items.length) return 0;
+    let sumActive = 0;
+    let longest = 0;
+    for (let i = 0; i < items.length; i++) {
+      const m = items[i].minutes;
+      sumActive += m.active;
+      longest = Math.max(longest, m.passive + m.active);
+    }
+    const total = Math.max(sumActive, longest) + WRAP_UP_MINUTES;
+    return Math.ceil(total / 5) * 5;
+  }
+
+  function createParseCache(parser) {
+    const cache = new Map();
+    return function parse(text) {
+      const key = typeof text === 'string' ? text : '';
+      if (cache.has(key)) return cache.get(key);
+      let items = [];
+      try {
+        const res = parser && typeof parser.parseMealDescription === 'function' ? parser.parseMealDescription(key) : null;
+        items = res && Array.isArray(res.items) ? res.items : [];
+      } catch (_e) {
+        items = [];
+      }
+      cache.set(key, items);
+      return items;
+    };
+  }
+
+  /** Recorre la semana real y devuelve los usos de cada componente y lo que se cocina el día. */
+  function collectWeekUses(plan, state, calc, parse, foodNames) {
+    const uses = []; // { compId, dayId, dayIndex, mealKey, mealLabel, grams }
+    const sameDay = [];
+    const days = Array.isArray(plan) ? plan : [];
+    for (let i = 0; i < days.length; i++) {
+      const day = days[i];
+      const dayIndex = day ? WEEK_DAYS.indexOf(day.id) : -1;
+      if (dayIndex === -1 || !calc || typeof calc.resolveDayPlan !== 'function') continue;
+      const resolved = calc.resolveDayPlan(day, state);
+      const keys = Array.isArray(resolved.activeMealKeys) ? resolved.activeMealKeys : [];
+      for (let k = 0; k < keys.length; k++) {
+        const slot = resolved.slots[keys[k]];
+        if (!slot) continue;
+        const items = parse(slot.texto);
+        const perComp = {};
+        for (let t = 0; t < items.length; t++) {
+          const it = items[t];
+          const grams = Math.max(0, Number(it.grams) || 0);
+          const comp = COMPONENT_BY_FOOD[it.foodId];
+          if (comp) {
+            perComp[comp.id] = (perComp[comp.id] || 0) + grams;
+          } else if (SAME_DAY_FOOD_IDS.has(it.foodId)) {
+            sameDay.push({ dayId: day.id, dayIndex: dayIndex, mealKey: keys[k], mealLabel: slot.titulo || keys[k], foodId: it.foodId,
+              name: foodNames[it.foodId] || it.foodName || it.foodId, grams: Math.round(grams), reason: 'fresco' });
+          }
+        }
+        const compIds = Object.keys(perComp);
+        for (let c = 0; c < compIds.length; c++) {
+          uses.push({ compId: compIds[c], dayId: day.id, dayIndex: dayIndex, mealKey: keys[k], mealLabel: slot.titulo || keys[k], grams: Math.round(perComp[compIds[c]]) });
+        }
+      }
+    }
+    return { uses: uses, sameDay: sameDay };
+  }
+
+  /** Día de cocina del que sale un uso: el último día de cocina ≤ día de consumo (la semana es cíclica). */
+  function sourceSession(dayIndex, cookIdx) {
+    let best = null;
+    for (let i = 0; i < cookIdx.length; i++) {
+      if (cookIdx[i] <= dayIndex && (best === null || cookIdx[i] > best)) best = cookIdx[i];
+    }
+    if (best !== null) return { index: best, age: dayIndex - best, nextWeek: false };
+    const last = cookIdx[cookIdx.length - 1];
+    return { index: last, age: dayIndex + 7 - last, nextWeek: true };
+  }
+
+  function byChrono(a, b) {
+    const da = (a.nextWeek ? 7 : 0) + a.dayIndex;
+    const db = (b.nextWeek ? 7 : 0) + b.dayIndex;
+    if (da !== db) return da - db;
+    return (MEAL_ORDER[a.mealKey] || 0) - (MEAL_ORDER[b.mealKey] || 0);
+  }
+
+  /**
+   * Calcula el prep de una semana.
+   * opts: { todayIso, weekKey, cookDays, sessionMinutes } (todos opcionales; por defecto, del estado).
+   */
+  function computeWeekPrep(plan, state, deps, opts) {
+    const d = isPlainObject(deps) ? deps : {};
+    const o = isPlainObject(opts) ? opts : {};
+    const calc = d.Calculator || DefaultCalc;
+    const parser = d.NutritionParser || DefaultParser;
+    const foodDb = d.FoodDB || DefaultFoodDB;
+    const st = isPlainObject(state) ? state : {};
+
+    const weekKey = typeof o.weekKey === 'string' && o.weekKey ? o.weekKey : isoWeekKey(o.todayIso);
+    const cook = Array.isArray(o.cookDays) ? { days: normalizeDayList(o.cookDays), isOverride: false } : resolveCookDays(st, weekKey);
+    const cookDays = cook.days;
+    const sessionMinutes = o.sessionMinutes != null ? Math.min(240, Math.max(15, Math.round(Number(o.sessionMinutes) || DEFAULT_SESSION_MINUTES))) : resolveSessionMinutes(st);
+    const doneWeek = isPlainObject(st.prep) && isPlainObject(st.prep.done) && isPlainObject(st.prep.done[weekKey]) ? st.prep.done[weekKey] : {};
+
+    const foodNames = {};
+    const dbList = foodDb && Array.isArray(foodDb.FOOD_DATABASE) ? foodDb.FOOD_DATABASE : [];
+    for (let i = 0; i < dbList.length; i++) {
+      if (SAME_DAY_FOOD_IDS.has(dbList[i].id)) foodNames[dbList[i].id] = dbList[i].name || dbList[i].nombre || dbList[i].id;
+    }
+
+    const collected = collectWeekUses(plan, st, calc, createParseCache(parser), foodNames);
+    const sameDay = collected.sameDay.slice();
+    const cookIdx = cookDays.map(function (id) { return WEEK_DAYS.indexOf(id); });
+
+    // Agrupa usos por sesión y componente.
+    const bySession = {};
+    for (let i = 0; i < collected.uses.length; i++) {
+      const u = collected.uses[i];
+      const comp = PREP_COMPONENTS.find(function (c) { return c.id === u.compId; });
+      if (!cookIdx.length) {
+        sameDay.push({ dayId: u.dayId, dayIndex: u.dayIndex, mealKey: u.mealKey, mealLabel: u.mealLabel, foodId: comp.id, name: comp.name, grams: u.grams, reason: 'sin_sesion' });
+        continue;
+      }
+      const src = sourceSession(u.dayIndex, cookIdx);
+      let mode = 'fridge';
+      if (src.age > comp.fridgeDays) {
+        if (!comp.freezable) {
+          sameDay.push({ dayId: u.dayId, dayIndex: u.dayIndex, mealKey: u.mealKey, mealLabel: u.mealLabel, foodId: comp.id, name: comp.name, grams: u.grams, reason: 'caduca' });
+          continue;
+        }
+        mode = 'freeze';
+      }
+      const sessionDay = WEEK_DAYS[src.index];
+      bySession[sessionDay] = bySession[sessionDay] || {};
+      const entry = bySession[sessionDay][comp.id] || (bySession[sessionDay][comp.id] = { comp: comp, uses: [] });
+      entry.uses.push({ dayId: u.dayId, dayIndex: u.dayIndex, dayShort: DAY_SHORT[u.dayId], mealKey: u.mealKey, mealLabel: u.mealLabel,
+        grams: u.grams, mode: mode, ageDays: src.age, nextWeek: src.nextWeek });
+    }
+
+    const sessions = [];
+    for (let s = 0; s < cookDays.length; s++) {
+      const dayId = cookDays[s];
+      const doneDay = isPlainObject(doneWeek[dayId]) ? doneWeek[dayId] : {};
+      const entries = bySession[dayId] ? Object.keys(bySession[dayId]).map(function (k) { return bySession[dayId][k]; }) : [];
+      const items = entries.map(function (e) {
+        const uses = e.uses.slice().sort(byChrono);
+        const grams = uses.reduce(function (acc, u) { return acc + u.grams; }, 0);
+        const freezeGrams = uses.filter(function (u) { return u.mode === 'freeze'; }).reduce(function (acc, u) { return acc + u.grams; }, 0);
+        const minutes = componentMinutes(e.comp, grams);
+        return {
+          id: e.comp.id, name: e.comp.name, hint: e.comp.hint, station: e.comp.station,
+          fridgeDays: e.comp.fridgeDays, freezable: e.comp.freezable,
+          grams: grams, fridgeGrams: grams - freezeGrams, freezeGrams: freezeGrams,
+          uses: uses, minutes: minutes,
+          // Minutos que se ahorran entre semana: cada uso extra evita cocinarlo otra vez.
+          savedMinutes: Math.max(0, uses.length - 1) * (e.comp.active + e.comp.passive),
+          done: doneDay[e.comp.id] === true
+        };
+      });
+      // Prioriza lo que más ahorra por minuto de trabajo y encaja en el tiempo disponible.
+      items.sort(function (a, b) {
+        const ra = a.savedMinutes / Math.max(1, a.minutes.active);
+        const rb = b.savedMinutes / Math.max(1, b.minutes.active);
+        if (rb !== ra) return rb - ra;
+        if (b.uses.length !== a.uses.length) return b.uses.length - a.uses.length;
+        return a.id < b.id ? -1 : 1;
+      });
+      const fit = [];
+      const overBudget = [];
+      for (let i = 0; i < items.length; i++) {
+        if (estimateSessionMinutes(fit.concat([items[i]])) <= sessionMinutes) fit.push(items[i]);
+        else overBudget.push(items[i]);
+      }
+      sessions.push({
+        dayId: dayId, dayName: DAY_NAMES[dayId], dayShort: DAY_SHORT[dayId],
+        components: fit,
+        overBudget: overBudget,
+        estimatedMinutes: estimateSessionMinutes(fit),
+        doneCount: fit.filter(function (c) { return c.done; }).length,
+        total: fit.length
+      });
+    }
+
+    sameDay.sort(byChrono);
+    const totalComponents = sessions.reduce(function (acc, s) { return acc + s.total; }, 0);
+    const totalDone = sessions.reduce(function (acc, s) { return acc + s.doneCount; }, 0);
+    return {
+      weekKey: weekKey,
+      weekStart: weekMonday(o.todayIso),
+      cookDays: cookDays,
+      cookDaysOverridden: cook.isOverride,
+      sessionMinutes: sessionMinutes,
+      sessions: sessions,
+      sameDay: sameDay,
+      totals: {
+        components: totalComponents,
+        done: totalDone,
+        minutes: sessions.reduce(function (acc, s) { return acc + s.estimatedMinutes; }, 0),
+        savedMinutes: sessions.reduce(function (acc, s) {
+          return acc + s.components.reduce(function (a2, c) { return a2 + c.savedMinutes; }, 0);
+        }, 0)
+      }
+    };
+  }
+
+  return {
+    WEEK_DAYS: WEEK_DAYS.slice(),
+    DAY_SHORT: Object.assign({}, DAY_SHORT),
+    DAY_NAMES: Object.assign({}, DAY_NAMES),
+    DEFAULT_COOK_DAYS: DEFAULT_COOK_DAYS.slice(),
+    DEFAULT_SESSION_MINUTES: DEFAULT_SESSION_MINUTES,
+    PREP_COMPONENTS: PREP_COMPONENTS,
+    SAME_DAY_FOOD_IDS: Array.from(SAME_DAY_FOOD_IDS),
+    isoWeekKey: isoWeekKey,
+    weekMonday: weekMonday,
+    resolveCookDays: resolveCookDays,
+    resolveSessionMinutes: resolveSessionMinutes,
+    estimateSessionMinutes: estimateSessionMinutes,
+    computeWeekPrep: computeWeekPrep
   };
 });
 
@@ -22915,7 +23506,7 @@
     } else if (isReq4 && isSuggestionOverride) {
       badgeHtml += '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 border border-violet-200">Sugerencia activa</span>';
     } else if (isReq4) {
-      badgeHtml += '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Equivalentes A / B</span>';
+      badgeHtml += '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">Opciones A / B</span>';
     }
 
     var controlsHtml = '';
@@ -22990,6 +23581,9 @@
             '<div data-testid="meal-macros-' + escapeHtml(day.id) + '-' + escapeHtml(mealKey) + '" class="mt-2.5">' +
               renderMacroBadges(slot.macros, false) +
             '</div>' +
+            (mealKey === 'post' && day.esEntreno
+              ? '<p data-testid="tip-post-antojos-' + escapeHtml(day.id) + '" class="mt-2.5 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5"><b>Si sales del gym con hambre</b>, toma este post-entreno antes de pasar por el súper.</p>'
+              : '') +
           '</div>' +
 
           (isReq4
@@ -24290,176 +24884,262 @@
   'use strict';
   var fmtMod = null;
   var dataMod = null;
+  var prepMod = null;
 
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
     try { fmtMod = require('./formatters.js'); } catch (_e1) { fmtMod = null; }
     try { dataMod = require('../data/defaultPlan.js'); } catch (_e2) { dataMod = null; }
+    try { prepMod = require('../core/prepPlanner.js'); } catch (_e3) { prepMod = null; }
   } else if (root && root.EIPCS) {
     fmtMod = root.EIPCS.Formatters || null;
     dataMod = root.EIPCS.Data || null;
+    prepMod = root.EIPCS.PrepPlanner || null;
   }
 
-  var api = factory(fmtMod, dataMod);
+  var api = factory(fmtMod, dataMod, prepMod);
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else if (root && typeof root === 'object') {
     root.EIPCS = root.EIPCS || {};
     root.EIPCS.RenderReglas = api;
   }
-})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultFmt, DefaultData) {
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultFmt, DefaultData, DefaultPrep) {
   'use strict';
+
+  /**
+   * Pestaña «Plan de Acción» (id de pestaña: 'reglas').
+   * Muestra el prep de la semana calculado por EIPCS.PrepPlanner desde la semana real:
+   * una sesión por día de cocina con componentes, cantidades, comidas que cubren y
+   * cuánto aguantan; días de cocina editables para esta semana; tiempo por sesión.
+   */
+
+  var MINUTE_OPTIONS = [30, 45, 60, 75, 90, 120, 150, 180];
+  var MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
   function resolveDeps(deps) {
     var d = (deps && typeof deps === 'object') ? deps : {};
     var g = (typeof window !== 'undefined' && window.EIPCS)
       ? window.EIPCS
       : (typeof globalThis !== 'undefined' && globalThis.EIPCS ? globalThis.EIPCS : {});
-
-    var Fmt = d.Formatters || DefaultFmt || g.Formatters;
     var Data = d.Data || DefaultData || g.Data;
-    var reglas = Array.isArray(d.reglas)
-      ? d.reglas
-      : (Data && Array.isArray(Data.REGLAS_PRACTICAS) ? Data.REGLAS_PRACTICAS : []);
-    var batchTareas = Array.isArray(d.batchTareas)
-      ? d.batchTareas
-      : (Data && Array.isArray(Data.BATCH_COOKING_TAREAS) ? Data.BATCH_COOKING_TAREAS : []);
-
-    return { Fmt: Fmt, reglas: reglas, batchTareas: batchTareas };
+    return {
+      Fmt: d.Formatters || DefaultFmt || g.Formatters,
+      Prep: d.PrepPlanner || DefaultPrep || g.PrepPlanner,
+      plan: Array.isArray(d.plan) ? d.plan : (Data && Array.isArray(Data.PLAN_SEMANAL) ? Data.PLAN_SEMANAL : []),
+      todayIso: typeof d.todayIso === 'string' ? d.todayIso : localTodayIso(),
+      planDeps: { Calculator: d.Calculator, NutritionParser: d.NutritionParser, FoodDB: d.FoodDB }
+    };
   }
 
-  function isBatchDone(state, taskId) {
-    if (state && state.batchDone && typeof state.batchDone === 'object' && Object.prototype.hasOwnProperty.call(state.batchDone, taskId)) {
-      return Boolean(state.batchDone[taskId]);
-    }
-    if (state && state.batchChecklist && typeof state.batchChecklist === 'object') {
-      return Boolean(state.batchChecklist[taskId]);
-    }
-    return false;
+  function localTodayIso() {
+    var n = new Date();
+    function p(x) { return x < 10 ? '0' + x : String(x); }
+    return n.getFullYear() + '-' + p(n.getMonth() + 1) + '-' + p(n.getDate());
+  }
+
+  /** «sáb 12 dic» para el día dayIndex (0 = lunes) de la semana que empieza en weekStart. */
+  function dayDateLabel(weekStart, dayIndex) {
+    var m = typeof weekStart === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(weekStart) : null;
+    if (!m) return '';
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + dayIndex));
+    return dt.getUTCDate() + ' ' + MONTHS[dt.getUTCMonth()];
+  }
+
+  function formatGrams(g) {
+    var n = Math.round(Number(g) || 0);
+    if (n >= 1000) return (Math.round(n / 100) / 10).toString().replace('.', ',') + ' kg';
+    return n + ' g';
+  }
+
+  function mealShort(mealKey, mealLabel) {
+    if (mealKey === 'comida') return 'comida';
+    if (mealKey === 'cena') return 'cena';
+    if (mealKey === 'desayuno') return 'desayuno';
+    if (mealKey === 'pre') return 'pre-entreno';
+    return String(mealLabel || mealKey).toLowerCase();
+  }
+
+  function useLabel(u, Prep) {
+    var day = (Prep && Prep.DAY_SHORT && Prep.DAY_SHORT[u.dayId]) || u.dayId;
+    return day + ' ' + mealShort(u.mealKey, u.mealLabel) + (u.nextWeek ? ' (sig.)' : '');
+  }
+
+  function renderCookDays(prep, ctx) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var active = {};
+    for (var i = 0; i < prep.cookDays.length; i++) active[prep.cookDays[i]] = true;
+
+    var chips = Prep.WEEK_DAYS.map(function (dayId) {
+      var on = Boolean(active[dayId]);
+      return '<button type="button" data-testid="btn-prep-cookday-' + esc(dayId) + '" data-action="prep-cookday" data-day="' + esc(dayId) + '" data-week="' + esc(prep.weekKey) + '" aria-pressed="' + (on ? 'true' : 'false') + '" ' +
+        'class="min-w-[3rem] min-h-[2.75rem] px-3 rounded-xl text-sm font-bold border transition-colors ' +
+        (on ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs' : 'bg-white text-slate-600 border-slate-300 hover:border-indigo-400 hover:text-indigo-700') + '">' +
+        esc(Prep.DAY_SHORT[dayId]) + '</button>';
+    }).join('');
+
+    var overrideNote = prep.cookDaysOverridden
+      ? '<p data-testid="prep-week-override-note" class="text-xs text-amber-700 font-medium">Esta semana cocinas otros días que los habituales.</p>' +
+        '<div class="flex flex-wrap gap-2">' +
+          '<button type="button" data-testid="btn-prep-save-default" data-action="prep-save-default" data-week="' + esc(prep.weekKey) + '" class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100">Usar siempre estos días</button>' +
+          '<button type="button" data-testid="btn-prep-reset-week" data-action="prep-reset-week" data-week="' + esc(prep.weekKey) + '" class="px-3 py-2 rounded-xl text-xs font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-50">Volver a mis días habituales</button>' +
+        '</div>'
+      : '<p class="text-xs text-slate-500">Tus días habituales. Si una semana cambias el teletrabajo, toca los días: el cambio vale solo para esta semana.</p>';
+
+    var options = MINUTE_OPTIONS.slice();
+    if (options.indexOf(prep.sessionMinutes) === -1) options.push(prep.sessionMinutes);
+    options.sort(function (a, b) { return a - b; });
+    var select = '<select id="prep-minutes-select" data-testid="select-prep-minutes" data-prep-minutes="1" aria-label="Tiempo por sesión" class="min-h-[2.75rem] px-3 rounded-xl border border-slate-300 bg-white text-base font-semibold text-slate-800">' +
+      options.map(function (m) {
+        return '<option value="' + m + '"' + (m === prep.sessionMinutes ? ' selected' : '') + '>' + (m >= 60 && m % 60 === 0 ? (m / 60) + ' h' : (m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min')) + '</option>';
+      }).join('') + '</select>';
+
+    return (
+      '<div class="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-xs grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">' +
+        '<div class="grid gap-2 min-w-0">' +
+          '<h3 class="text-sm font-bold text-slate-900">Días de cocina esta semana</h3>' +
+          '<div data-testid="prep-cookdays" class="flex flex-wrap gap-1.5">' + chips + '</div>' +
+          overrideNote +
+        '</div>' +
+        '<label class="grid gap-2 text-sm font-bold text-slate-900">Tiempo por sesión' + select + '</label>' +
+      '</div>'
+    );
+  }
+
+  function renderComponent(session, comp, prep, ctx) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var id = esc(session.dayId) + '-' + esc(comp.id);
+    var uses = comp.uses.map(function (u) {
+      var frozen = u.mode === 'freeze';
+      return '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ' +
+        (frozen ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-slate-50 text-slate-600 border-slate-200') + '">' +
+        esc(useLabel(u, Prep)) + ' · ' + esc(formatGrams(u.grams)) + (frozen ? ' · congelar' : '') + '</span>';
+    }).join('');
+
+    var life = comp.freezeGrams > 0
+      ? 'Nevera ' + formatGrams(comp.fridgeGrams) + ' (aguanta ' + comp.fridgeDays + (comp.fridgeDays === 1 ? ' día' : ' días') + ') · congelar ' + formatGrams(comp.freezeGrams) + ' y sacar la víspera'
+      : 'Aguanta ' + comp.fridgeDays + (comp.fridgeDays === 1 ? ' día' : ' días') + ' en nevera';
+
+    return (
+      '<li data-testid="prep-comp-' + id + '" class="flex gap-3 py-3 border-t border-slate-100 first:border-t-0">' +
+        '<button type="button" data-testid="btn-prep-toggle-' + id + '" data-action="prep-toggle" data-week="' + esc(prep.weekKey) + '" data-day="' + esc(session.dayId) + '" data-comp="' + esc(comp.id) + '" aria-pressed="' + (comp.done ? 'true' : 'false') + '" aria-label="' + esc((comp.done ? 'Desmarcar ' : 'Marcar hecho: ') + comp.name) + '" ' +
+          'class="shrink-0 w-11 h-11 rounded-xl border flex items-center justify-center transition-colors ' + (comp.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-transparent hover:border-emerald-400') + '">' +
+          '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>' +
+        '</button>' +
+        '<div class="min-w-0 flex-1 grid gap-1">' +
+          '<div class="flex flex-wrap items-baseline justify-between gap-x-3">' +
+            '<span class="font-bold ' + (comp.done ? 'text-slate-500 line-through decoration-emerald-400/70' : 'text-slate-900') + '">' + esc(comp.name) + '</span>' +
+            '<span class="text-sm font-extrabold text-slate-900">' + esc(formatGrams(comp.grams)) + '</span>' +
+          '</div>' +
+          '<p class="text-xs text-slate-500">' + esc(comp.hint || '') + '</p>' +
+          '<div class="flex flex-wrap gap-1">' + uses + '</div>' +
+          '<p class="text-[11px] font-semibold ' + (comp.freezeGrams > 0 ? 'text-sky-700' : 'text-emerald-700') + '">' + esc(life) + '</p>' +
+        '</div>' +
+      '</li>'
+    );
+  }
+
+  function renderSession(session, prep, ctx, todayDayId) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var dayIndex = Prep.WEEK_DAYS.indexOf(session.dayId);
+    var isToday = session.dayId === todayDayId;
+    var allDone = session.total > 0 && session.doneCount === session.total;
+
+    var body = session.components.length
+      ? '<ul class="divide-y-0">' + session.components.map(function (c) { return renderComponent(session, c, prep, ctx); }).join('') + '</ul>'
+      : '<p class="text-sm text-slate-500 py-2">Nada que adelantar para este día con el menú actual.</p>';
+
+    var over = session.overBudget.length
+      ? '<div data-testid="prep-overbudget-' + esc(session.dayId) + '" class="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">' +
+          '<b>No cabe en ' + esc(String(prep.sessionMinutes)) + ' min:</b> ' +
+          esc(session.overBudget.map(function (c) { return c.name + ' (' + c.uses.map(function (u) { return useLabel(u, Prep); }).join(', ') + ')'; }).join('; ')) +
+          '. Se cocina el día que toca, o sube el tiempo por sesión.' +
+        '</div>'
+      : '';
+
+    return (
+      '<section data-testid="prep-session-' + esc(session.dayId) + '" class="bg-white rounded-2xl border ' + (isToday ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-[#E2E8F0]') + ' p-4 sm:p-5 shadow-xs min-w-0">' +
+        '<header class="flex flex-wrap items-center justify-between gap-2 mb-2">' +
+          '<div class="flex items-baseline gap-2">' +
+            '<h3 class="text-lg font-extrabold text-slate-900">' + esc(session.dayName) + '</h3>' +
+            '<span class="text-sm text-slate-500">' + esc(dayDateLabel(prep.weekStart, dayIndex)) + '</span>' +
+            (isToday ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white">Hoy</span>' : '') +
+          '</div>' +
+          '<div class="flex items-center gap-2 text-xs font-bold">' +
+            '<span class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700">~' + esc(String(session.estimatedMinutes)) + ' min</span>' +
+            '<span class="px-2 py-1 rounded-lg ' + (allDone ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700') + '">' + session.doneCount + '/' + session.total + ' hechos</span>' +
+          '</div>' +
+        '</header>' +
+        body +
+        over +
+      '</section>'
+    );
+  }
+
+  function renderSameDay(prep, ctx) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    if (!prep.sameDay.length) return '';
+    var reasons = { fresco: 'pescado o fresco', caduca: 'no aguanta hasta ese día', sin_sesion: 'sin día de cocina' };
+    var rows = prep.sameDay.map(function (x) {
+      return '<li class="flex flex-wrap justify-between gap-x-3 py-1.5 border-t border-slate-100 first:border-t-0 text-sm">' +
+        '<span><b class="text-slate-900">' + esc(useLabel(x, Prep)) + '</b> · ' + esc(x.name) + '</span>' +
+        '<span class="text-xs text-slate-500">' + esc(formatGrams(x.grams)) + ' · ' + esc(reasons[x.reason] || '') + '</span></li>';
+    }).join('');
+    return (
+      '<section data-testid="prep-sameday" class="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-xs">' +
+        '<h3 class="text-base font-bold text-slate-900 mb-1">Se cocina el mismo día</h3>' +
+        '<p class="text-xs text-slate-500 mb-2">No conviene adelantarlo: pescado fresco, o no aguanta en nevera hasta que se come.</p>' +
+        '<ul>' + rows + '</ul>' +
+      '</section>'
+    );
   }
 
   function renderTabReglas(state, deps) {
     var st = (state && typeof state === 'object') ? state : {};
     var ctx = resolveDeps(deps);
-    var escapeHtml = ctx.Fmt.escapeHtml;
-    var reglas = ctx.reglas;
-    var batchTareas = ctx.batchTareas;
-
-    var batchTotal = batchTareas.length;
-    var batchDoneCount = 0;
-    var i;
-    for (i = 0; i < batchTotal; i++) {
-      if (isBatchDone(st, batchTareas[i].id)) batchDoneCount++;
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    if (!Prep || typeof Prep.computeWeekPrep !== 'function') {
+      return '<div data-testid="plan-accion" class="p-6 text-sm text-slate-500">No se ha podido cargar el Plan de Acción.</div>';
     }
 
-    var batchChecklistHtml = '';
-    for (i = 0; i < batchTotal; i++) {
-      var task = batchTareas[i];
-      var checked = isBatchDone(st, task.id);
-      batchChecklistHtml += (
-        '<button type="button" aria-pressed="' + (checked ? 'true' : 'false') + '" data-action="toggle-batch-task" data-batch-id="' + escapeHtml(task.id) + '" class="w-full text-left p-3.5 rounded-xl border transition-all flex items-start gap-3 ' + (checked ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-50/80 border-slate-200 hover:border-indigo-300 hover:bg-white') + '">' +
-          '<span class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ' + (checked ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300') + '">' +
-            (checked ? '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>' : '') +
-          '</span>' +
-          '<div class="min-w-0">' +
-            '<p class="text-sm font-bold ' + (checked ? 'text-emerald-800 line-through' : 'text-slate-900') + '">' + escapeHtml(task.titulo) + '</p>' +
-            '<p class="text-xs text-slate-600 mt-0.5 leading-relaxed">' + escapeHtml(task.detalle) + '</p>' +
-          '</div>' +
-        '</button>'
-      );
-    }
+    var prep = Prep.computeWeekPrep(ctx.plan, st, ctx.planDeps, { todayIso: ctx.todayIso });
+    var monday = prep.weekStart;
+    var todayIdx = (function () {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ctx.todayIso);
+      if (!m) return -1;
+      var d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      return (d.getUTCDay() + 6) % 7;
+    })();
+    var todayDayId = todayIdx >= 0 ? Prep.WEEK_DAYS[todayIdx] : null;
+    var pct = prep.totals.components > 0 ? Math.round((prep.totals.done / prep.totals.components) * 100) : 0;
 
-    var iconBoxClasses = {
-      emerald: 'bg-emerald-50 text-emerald-600 border-emerald-100',
-      rose: 'bg-rose-50 text-rose-600 border-rose-100',
-      indigo: 'bg-indigo-50 text-indigo-600 border-indigo-100',
-      amber: 'bg-amber-50 text-amber-600 border-amber-100',
-      sky: 'bg-sky-50 text-sky-600 border-sky-100'
-    };
-
-    var labelClasses = {
-      emerald: 'text-emerald-600',
-      rose: 'text-rose-600',
-      indigo: 'text-indigo-600',
-      amber: 'text-amber-600',
-      sky: 'text-sky-600'
-    };
-
-    var subBloqueClasses = {
-      indigo: { box: 'bg-indigo-50/70 border-indigo-100', title: 'text-indigo-900', detail: 'text-indigo-700' },
-      sky: { box: 'bg-sky-50/70 border-sky-100', title: 'text-sky-900', detail: 'text-sky-700' },
-      emerald: { box: 'bg-emerald-50/70 border-emerald-100', title: 'text-emerald-900', detail: 'text-emerald-700' }
-    };
-
-    var reglasHtml = '';
-    for (i = 0; i < reglas.length; i++) {
-      var regla = reglas[i];
-      var colorKey = regla.color || 'indigo';
-      var spanClass = regla.layoutSpan ? (' ' + regla.layoutSpan) : '';
-
-      var bodyHtml = (regla.destacado && regla.cuerpo)
-        ? ('<strong>' + escapeHtml(regla.destacado) + '</strong> ' + escapeHtml(regla.cuerpo))
-        : escapeHtml(regla.descripcion || '');
-
-      var subBloquesHtml = '';
-      if (Array.isArray(regla.subBloques) && regla.subBloques.length > 0) {
-        subBloquesHtml += '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs mt-3">';
-        for (var j = 0; j < regla.subBloques.length; j++) {
-          var sb = regla.subBloques[j];
-          var sbStyle = subBloqueClasses[sb.color] || subBloqueClasses.indigo;
-          subBloquesHtml += (
-            '<div class="p-2.5 rounded-xl border ' + sbStyle.box + '">' +
-              '<span class="font-bold block ' + sbStyle.title + '">' + escapeHtml(sb.titulo) + '</span>' +
-              '<span class="' + sbStyle.detail + '">' + escapeHtml(sb.detalle) + '</span>' +
-            '</div>'
-          );
-        }
-        subBloquesHtml += '</div>';
-      }
-
-      var checklistSectionHtml = '';
-      if (regla.hasChecklist) {
-        checklistSectionHtml = (
-          '<div class="mt-auto pt-3 border-t border-slate-100">' +
-            '<p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Checklist interactivo de preparación</p>' +
-            '<div class="space-y-2.5">' + batchChecklistHtml + '</div>' +
-          '</div>'
-        );
-      }
-
-      reglasHtml += (
-        '<div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 sm:p-6 shadow-xs flex flex-col min-w-0' + spanClass + '">' +
-          '<div class="flex items-start justify-between gap-3 mb-3">' +
-            '<div class="flex items-center gap-3 min-w-0">' +
-              '<div class="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ' + (iconBoxClasses[colorKey] || iconBoxClasses.indigo) + '">' +
-                '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">' +
-                  '<path stroke-linecap="round" stroke-linejoin="round" d="' + escapeHtml(regla.icon || '') + '" />' +
-                '</svg>' +
-              '</div>' +
-              '<div class="min-w-0">' +
-                '<span class="text-[11px] font-bold uppercase tracking-wider ' + (labelClasses[colorKey] || labelClasses.indigo) + '">' + escapeHtml(regla.etiqueta || '') + '</span>' +
-                '<h3 class="text-base sm:text-lg font-extrabold text-slate-900">' + escapeHtml(regla.titulo || '') + '</h3>' +
-              '</div>' +
-            '</div>' +
-            (regla.hasChecklist
-              ? '<span class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ' + (batchDoneCount === batchTotal && batchTotal > 0 ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600') + '">' + batchDoneCount + '/' + batchTotal + ' listas</span>'
-              : '') +
-          '</div>' +
-          '<p class="text-sm text-slate-600 leading-relaxed' + (regla.hasChecklist ? ' mb-4' : '') + '">' + bodyHtml + '</p>' +
-          subBloquesHtml +
-          checklistSectionHtml +
-        '</div>'
-      );
-    }
+    var sessions = prep.sessions.length
+      ? '<div class="grid gap-4 lg:grid-cols-2">' + prep.sessions.map(function (s) { return renderSession(s, prep, ctx, todayDayId); }).join('') + '</div>'
+      : '<div data-testid="prep-empty" class="bg-white rounded-2xl border border-[#E2E8F0] p-6 text-sm text-slate-600 shadow-xs">Esta semana no has marcado días de cocina: todo se cocina el día que toca. Elige al menos un día arriba para planificar el prep.</div>';
 
     return (
-      '<div class="animate-fade-in space-y-5 min-w-0 max-w-full">' +
-        '<div class="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-xs">' +
-          '<h2 class="text-lg sm:text-xl font-extrabold text-slate-900">Reglas Prácticas de la Semana</h2>' +
-          '<p class="text-xs sm:text-sm text-slate-500 mt-0.5">4 pilares clave para mantener la adherencia sin estrés y ahorrar tiempo en la cocina.</p>' +
-        '</div>' +
-        '<div class="grid grid-cols-1 lg:grid-cols-2 gap-5">' +
-          reglasHtml +
-        '</div>' +
+      '<div data-testid="plan-accion" class="space-y-5">' +
+        '<section class="bg-white rounded-2xl border border-[#E2E8F0] p-5 sm:p-6 shadow-xs">' +
+          '<div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">' +
+            '<div class="min-w-0">' +
+              '<h2 class="text-xl sm:text-2xl font-extrabold text-slate-900">Plan de Acción</h2>' +
+              '<p data-testid="prep-summary" class="text-sm text-slate-600 mt-1">Semana del ' + esc(dayDateLabel(monday, 0)) + ' · ' +
+                prep.sessions.length + (prep.sessions.length === 1 ? ' sesión' : ' sesiones') + ' · ~' + prep.totals.minutes + ' min de cocina · te ahorra ~' + prep.totals.savedMinutes + ' min entre semana</p>' +
+              '<p class="text-xs text-slate-500 mt-1">Calculado con tu menú real de esta semana (plan aleatorio, cambios y opción elegida).</p>' +
+            '</div>' +
+            '<div class="w-full sm:w-56">' +
+              '<div class="flex justify-between text-xs font-bold text-slate-600 mb-1"><span>Prep hecho</span><span data-testid="prep-progress-text">' + prep.totals.done + '/' + prep.totals.components + '</span></div>' +
+              '<div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width:' + pct + '%"></div></div>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        renderCookDays(prep, ctx) +
+        sessions +
+        renderSameDay(prep, ctx) +
       '</div>'
     );
   }
@@ -33802,6 +34482,7 @@
       Randomizer: ns.Randomizer || {},
       State: ns.State || {},
       ShoppingList: ns.ShoppingList || {},
+      PrepPlanner: ns.PrepPlanner || {},
       Progress: ns.Progress || {},
       CloudAuth: ns.CloudAuth || {},
       MediaProcessor: ns.MediaProcessor || {},
@@ -34724,6 +35405,7 @@
         Micronutrients: Micronutrients,
         Calculator: Calculator,
         Catalog: Catalog,
+        PrepPlanner: mods.PrepPlanner,
         Progress: Progress,
         Formatters: Formatters,
         plan: plan,
@@ -37310,13 +37992,68 @@
           copyPendingMercadonaList();
           return;
         }
-        if (action === 'toggle-batch-task') {
-          var batchId = btn.dataset.batchId;
-          if (!batchId) return;
-          if (!state.batchDone || typeof state.batchDone !== 'object') state.batchDone = {};
-          state.batchDone[batchId] = !state.batchDone[batchId];
-          persist();
-          render();
+        if (action === 'prep-toggle') {
+          var prepWeek = btn.dataset.week || '';
+          var prepDay = btn.dataset.day || '';
+          var prepComp = btn.dataset.comp || '';
+          if (typeof State.togglePrepDone === 'function') {
+            state = State.togglePrepDone(state, prepWeek, prepDay, prepComp);
+            persist();
+            render();
+            if (prepDay && prepComp) {
+              try {
+                var toggleTarget = appContent.querySelector('[data-testid="btn-prep-toggle-' + prepDay + '-' + prepComp + '"]');
+                if (toggleTarget && typeof toggleTarget.focus === 'function') {
+                  toggleTarget.focus({ preventScroll: true });
+                }
+              } catch (_errFocusToggle) {}
+            }
+          }
+          return;
+        }
+        if (action === 'prep-cookday') {
+          var cdDay = btn.dataset.day || '';
+          var cdWeek = btn.dataset.week || '';
+          if (cdDay && typeof State.getPrepCookDays === 'function' && typeof State.setPrepCookDays === 'function') {
+            var days = State.getPrepCookDays(state, cdWeek);
+            var dayIdx = days.indexOf(cdDay);
+            if (dayIdx >= 0) {
+              days.splice(dayIdx, 1);
+            } else {
+              days.push(cdDay);
+            }
+            state = State.setPrepCookDays(state, days, cdWeek);
+            persist();
+            render();
+            try {
+              var dayTarget = appContent.querySelector('[data-testid="btn-prep-cookday-' + cdDay + '"]');
+              if (dayTarget && typeof dayTarget.focus === 'function') {
+                dayTarget.focus({ preventScroll: true });
+              }
+            } catch (_errFocusDay) {}
+          }
+          return;
+        }
+        if (action === 'prep-save-default') {
+          var sdWeek = btn.dataset.week || '';
+          if (typeof State.getPrepCookDays === 'function' && typeof State.setPrepCookDays === 'function') {
+            var defaultDays = State.getPrepCookDays(state, sdWeek);
+            state = State.setPrepCookDays(state, defaultDays);
+            if (typeof State.clearPrepWeekCookDays === 'function') {
+              state = State.clearPrepWeekCookDays(state, sdWeek);
+            }
+            persist();
+            render();
+          }
+          return;
+        }
+        if (action === 'prep-reset-week') {
+          var rwWeek = btn.dataset.week || '';
+          if (typeof State.clearPrepWeekCookDays === 'function') {
+            state = State.clearPrepWeekCookDays(state, rwWeek);
+            persist();
+            render();
+          }
           return;
         }
         // Progress tab actions
@@ -37479,6 +38216,20 @@
         var el = e.target;
         if (!el) return;
         if (routeFeatureEvent('change', el, el.dataset ? el.dataset.action : '')) return;
+        if (el.dataset && el.dataset.prepMinutes) {
+          if (typeof State.setPrepSessionMinutes === 'function') {
+            state = State.setPrepSessionMinutes(state, Number(el.value));
+            persist();
+            render();
+            try {
+              var minSelect = document.getElementById('prep-minutes-select');
+              if (minSelect && typeof minSelect.focus === 'function') {
+                minSelect.focus({ preventScroll: true });
+              }
+            } catch (_errFocusMin) {}
+          }
+          return;
+        }
         if (el.id === 'shop-section-select') {
           state.shopSection = el.value || 'all';
           persist();
