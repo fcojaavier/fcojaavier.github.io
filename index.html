@@ -14649,6 +14649,10 @@
   const VALID_PREP_STOCK_PLACES = new Set(['nevera', 'congelador']);
   const MAX_PREP_WEEKS = 26;
   const MAX_PREP_STOCK_ITEMS = 200;
+  const MAX_PREP_CONSUMED_REFS = 300;
+  const FREEZER_DAYS = 90;
+  const MAX_STOCK_GRAMS = 100000;
+  const PRUNE_EXPIRED_DAYS = 7;
   const VALID_DAY_FILTERS = new Set(['all', 'entreno', 'descanso']);
   const VALID_CHART_MODES = new Set(['kcal', 'macros']);
   const VALID_MEAL_KEYS = new Set(['desayuno', 'comida', 'pre', 'post', 'cena']);
@@ -14789,7 +14793,8 @@
       weekCookDays: {},
       sessionMinutes: 60,
       done: {},
-      stock: []
+      stock: [],
+      consumed: {}
     };
   }
 
@@ -15244,6 +15249,38 @@
     return typeof val === 'string' && PREP_COMPONENT_ID_RE.test(val);
   }
 
+  function isValidPrepMealRef(ref) {
+    if (typeof ref !== 'string') return false;
+    const parts = ref.split(':');
+    if (parts.length !== 3) return false;
+    return isValidPrepWeekKey(parts[0]) && VALID_DAY_IDS.has(parts[1]) && VALID_MEAL_KEYS.has(parts[2]);
+  }
+
+  function addDaysIso(iso, n) {
+    if (!isValidIsoDate(iso)) return null;
+    const delta = Number(n);
+    if (!Number.isFinite(delta)) return null;
+    const parts = iso.trim().split('-');
+    const dt = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]) + Math.trunc(delta)));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function parsePositiveGrams(val) {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean' || typeof val === 'object') {
+      return 0;
+    }
+    if (typeof val === 'string' && !val.trim()) return 0;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n);
+  }
+
+  function sanitizeFridgeDays(val) {
+    if (typeof val === 'string' && !val.trim()) return 0;
+    if (typeof val === 'object') return 0;
+    return clampIntWithFallback(val, 0, 14, 0);
+  }
+
   function keepRecentWeekKeys(keys) {
     return keys.slice().sort(function (a, b) {
       return a > b ? -1 : (a < b ? 1 : 0);
@@ -15385,6 +15422,57 @@
     return out;
   }
 
+  function sanitizePrepConsumed(raw) {
+    if (!isPlainObject(raw)) return {};
+    const cleaned = {};
+    const validRefs = [];
+    const refs = Object.keys(raw);
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      if (!isValidPrepMealRef(ref) || !Array.isArray(raw[ref])) continue;
+      const entries = [];
+      for (let j = 0; j < raw[ref].length; j++) {
+        const entry = raw[ref][j];
+        if (!isPlainObject(entry) || typeof entry.id !== 'string') continue;
+        const id = entry.id.trim();
+        if (!id || id.length > 64) continue;
+        const grams = parsePositiveGrams(entry.grams);
+        if (grams <= 0) continue;
+        entries.push({ id: id, grams: grams });
+      }
+      if (entries.length > 0) {
+        cleaned[ref] = entries;
+        validRefs.push(ref);
+      }
+    }
+    const kept = validRefs.slice().sort(function (a, b) {
+      return a > b ? -1 : (a < b ? 1 : 0);
+    }).slice(0, MAX_PREP_CONSUMED_REFS);
+    const out = {};
+    for (let i = 0; i < kept.length; i++) {
+      out[kept[i]] = cleaned[kept[i]];
+    }
+    return out;
+  }
+
+  function purgeConsumedIds(consumed, removedIdsSet) {
+    if (!isPlainObject(consumed) || !removedIdsSet || removedIdsSet.size === 0) {
+      return isPlainObject(consumed) ? consumed : {};
+    }
+    const out = {};
+    const refs = Object.keys(consumed);
+    for (let i = 0; i < refs.length; i++) {
+      const ref = refs[i];
+      const kept = consumed[ref].filter(function (entry) {
+        return !removedIdsSet.has(entry.id);
+      });
+      if (kept.length > 0) {
+        out[ref] = kept;
+      }
+    }
+    return out;
+  }
+
   function sanitizePrep(raw) {
     if (!isPlainObject(raw)) {
       return createDefaultPrep();
@@ -15394,7 +15482,8 @@
       weekCookDays: sanitizePrepWeekCookDays(raw.weekCookDays),
       sessionMinutes: sanitizePrepSessionMinutes(raw.sessionMinutes),
       done: sanitizePrepDone(raw.done),
-      stock: sanitizePrepStock(raw.stock)
+      stock: sanitizePrepStock(raw.stock),
+      consumed: sanitizePrepConsumed(raw.consumed)
     };
   }
 
@@ -15798,6 +15887,7 @@
     if (f.batch) {
       next.batchDone = {};
       next.prep.done = {};
+      next.prep.consumed = {};
     }
     if (f.shop) {
       next.shopChecked = {};
@@ -16050,6 +16140,201 @@
     return next;
   }
 
+  function addSessionStock(state, entry) {
+    let next = cloneState(state);
+    if (!isPlainObject(entry)) return next;
+    if (!isValidPrepWeekKey(entry.weekKey) || !VALID_DAY_IDS.has(entry.dayId) || !isValidPrepComponentId(entry.componentId)) {
+      return next;
+    }
+    if (typeof entry.name !== 'string') return next;
+    const name = entry.name.trim().slice(0, 80).trim();
+    const madeOn = typeof entry.madeOn === 'string' ? entry.madeOn.trim() : '';
+    if (!name || !isValidIsoDate(madeOn)) return next;
+
+    const fridgeG = parsePositiveGrams(entry.fridgeGrams);
+    const freezeG = parsePositiveGrams(entry.freezeGrams);
+    const fridgeDays = sanitizeFridgeDays(entry.fridgeDays);
+    const prefix = entry.weekKey + '_' + entry.dayId + '_' + entry.componentId;
+
+    if (fridgeG > 0) {
+      next = upsertPrepStockItem(next, {
+        id: prefix + '_nevera',
+        componentId: entry.componentId,
+        name: name,
+        grams: fridgeG,
+        place: 'nevera',
+        madeOn: madeOn,
+        useBy: addDaysIso(madeOn, fridgeDays)
+      });
+    }
+    if (freezeG > 0) {
+      next = upsertPrepStockItem(next, {
+        id: prefix + '_congelador',
+        componentId: entry.componentId,
+        name: name,
+        grams: freezeG,
+        place: 'congelador',
+        madeOn: madeOn,
+        useBy: addDaysIso(madeOn, FREEZER_DAYS)
+      });
+    }
+    return next;
+  }
+
+  function removeSessionStock(state, weekKey, dayId, componentId) {
+    const next = cloneState(state);
+    if (!isValidPrepWeekKey(weekKey) || !VALID_DAY_IDS.has(dayId) || !isValidPrepComponentId(componentId)) {
+      return next;
+    }
+    const prefix = weekKey + '_' + dayId + '_' + componentId;
+    const removedIds = new Set([prefix + '_nevera', prefix + '_congelador']);
+    next.prep.stock = next.prep.stock.filter(function (item) {
+      return !removedIds.has(item.id);
+    });
+    next.prep.consumed = purgeConsumedIds(next.prep.consumed, removedIds);
+    return next;
+  }
+
+  function consumeStockForMeal(state, mealRef, needs) {
+    const next = cloneState(state);
+    if (!isValidPrepMealRef(mealRef) || Object.prototype.hasOwnProperty.call(next.prep.consumed, mealRef)) {
+      return next;
+    }
+    if (!Array.isArray(needs) || needs.length === 0) {
+      return next;
+    }
+    const taken = [];
+    for (let n = 0; n < needs.length; n++) {
+      const need = needs[n];
+      if (!isPlainObject(need) || !isValidPrepComponentId(need.componentId)) continue;
+      let remaining = parsePositiveGrams(need.grams);
+      if (remaining <= 0) continue;
+
+      const candidates = [];
+      for (let i = 0; i < next.prep.stock.length; i++) {
+        const item = next.prep.stock[i];
+        if (item.componentId === need.componentId && item.grams > 0) {
+          candidates.push(item);
+        }
+      }
+      candidates.sort(function (a, b) {
+        const pa = a.place === 'nevera' ? 0 : 1;
+        const pb = b.place === 'nevera' ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        if (a.useBy !== b.useBy) return a.useBy < b.useBy ? -1 : 1;
+        return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+      });
+
+      for (let c = 0; c < candidates.length && remaining > 0; c++) {
+        const item = candidates[c];
+        const take = item.grams >= remaining ? remaining : item.grams;
+        item.grams -= take;
+        remaining -= take;
+        taken.push({ id: item.id, grams: take });
+      }
+    }
+
+    if (taken.length > 0) {
+      next.prep.consumed[mealRef] = taken;
+      next.prep.consumed = sanitizePrepConsumed(next.prep.consumed);
+    }
+    return next;
+  }
+
+  function restoreStockForMeal(state, mealRef) {
+    const next = cloneState(state);
+    if (!isValidPrepMealRef(mealRef) || !Object.prototype.hasOwnProperty.call(next.prep.consumed, mealRef)) {
+      return next;
+    }
+    const entries = next.prep.consumed[mealRef];
+    const byId = new Map();
+    for (let i = 0; i < next.prep.stock.length; i++) {
+      byId.set(next.prep.stock[i].id, next.prep.stock[i]);
+    }
+    for (let j = 0; j < entries.length; j++) {
+      const item = byId.get(entries[j].id);
+      if (item) {
+        item.grams += entries[j].grams;
+      }
+    }
+    delete next.prep.consumed[mealRef];
+    return next;
+  }
+
+  function moveStockToFreezer(state, id, todayIso) {
+    const next = cloneState(state);
+    if (typeof id !== 'string' || !id.trim()) return next;
+    const today = typeof todayIso === 'string' ? todayIso.trim() : '';
+    if (!isValidIsoDate(today)) return next;
+    const targetId = id.trim();
+    for (let i = 0; i < next.prep.stock.length; i++) {
+      const item = next.prep.stock[i];
+      if (item.id === targetId) {
+        if (item.place === 'nevera') {
+          item.place = 'congelador';
+          item.useBy = addDaysIso(today, FREEZER_DAYS);
+        }
+        break;
+      }
+    }
+    return next;
+  }
+
+  function adjustStockGrams(state, id, deltaGrams) {
+    const next = cloneState(state);
+    if (typeof id !== 'string' || !id.trim()) return next;
+    if (
+      deltaGrams === null ||
+      deltaGrams === undefined ||
+      deltaGrams === '' ||
+      typeof deltaGrams === 'boolean' ||
+      typeof deltaGrams === 'object' ||
+      (typeof deltaGrams === 'string' && !deltaGrams.trim())
+    ) {
+      return next;
+    }
+    const delta = Number(deltaGrams);
+    if (!Number.isFinite(delta)) return next;
+    const targetId = id.trim();
+    for (let i = 0; i < next.prep.stock.length; i++) {
+      if (next.prep.stock[i].id === targetId) {
+        const updated = Math.round(next.prep.stock[i].grams + delta);
+        next.prep.stock[i].grams = updated < 0 ? 0 : (updated > MAX_STOCK_GRAMS ? MAX_STOCK_GRAMS : updated);
+        break;
+      }
+    }
+    return next;
+  }
+
+  function pruneEmptyStock(state, todayIso) {
+    const next = cloneState(state);
+    const today = typeof todayIso === 'string' ? todayIso.trim() : '';
+    if (!isValidIsoDate(today)) return next;
+    const referencedIds = new Set();
+    const refs = Object.keys(next.prep.consumed);
+    for (let i = 0; i < refs.length; i++) {
+      const list = next.prep.consumed[refs[i]];
+      for (let j = 0; j < list.length; j++) {
+        referencedIds.add(list[j].id);
+      }
+    }
+    const cutoff = addDaysIso(today, -PRUNE_EXPIRED_DAYS);
+    const removedIds = new Set();
+    next.prep.stock = next.prep.stock.filter(function (item) {
+      const expired = item.useBy < cutoff;
+      const emptyUnused = item.grams === 0 && !referencedIds.has(item.id);
+      if (expired || emptyUnused) {
+        removedIds.add(item.id);
+        return false;
+      }
+      return true;
+    });
+    if (removedIds.size > 0) {
+      next.prep.consumed = purgeConsumedIds(next.prep.consumed, removedIds);
+    }
+    return next;
+  }
+
   return {
     STORAGE_KEY: STORAGE_KEY,
     SHARED_DISHES_KEY: SHARED_DISHES_KEY,
@@ -16079,7 +16364,14 @@
     setPrepSessionMinutes: setPrepSessionMinutes,
     togglePrepDone: togglePrepDone,
     upsertPrepStockItem: upsertPrepStockItem,
-    removePrepStockItem: removePrepStockItem
+    removePrepStockItem: removePrepStockItem,
+    addSessionStock: addSessionStock,
+    removeSessionStock: removeSessionStock,
+    consumeStockForMeal: consumeStockForMeal,
+    restoreStockForMeal: restoreStockForMeal,
+    moveStockToFreezer: moveStockToFreezer,
+    adjustStockGrams: adjustStockGrams,
+    pruneEmptyStock: pruneEmptyStock
   };
 });
 
@@ -16987,6 +17279,200 @@
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Fase 2: fechas, sesión guiada, etiquetas, avisos, racha y consumo por comida
+  // ---------------------------------------------------------------------------
+
+  const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const WEEKDAY_SHORT = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+  function parseIso(iso) {
+    const m = typeof iso === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  function addDaysIso(iso, n) {
+    const d = parseIso(iso);
+    if (!d) return null;
+    d.setUTCDate(d.getUTCDate() + (Number(n) || 0));
+    return d.toISOString().slice(0, 10);
+  }
+
+  /** «sáb 12 dic». */
+  function shortDateLabel(iso) {
+    const d = parseIso(iso);
+    if (!d) return '';
+    return WEEKDAY_SHORT[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MONTHS_SHORT[d.getUTCMonth()];
+  }
+
+  /** Fecha real de un día de la semana planificada (con nextWeek suma 7). */
+  function dateOfWeekDay(weekStart, dayId, nextWeek) {
+    const idx = WEEK_DAYS.indexOf(dayId);
+    if (idx === -1) return null;
+    return addDaysIso(weekStart, idx + (nextWeek ? 7 : 0));
+  }
+
+  function weekKeyOffset(weekKey, deltaWeeks) {
+    const m = typeof weekKey === 'string' ? /^(\d{4})-W(\d{2})$/.exec(weekKey) : null;
+    if (!m) return null;
+    // El 4 de enero siempre está en la semana 1.
+    const jan4 = new Date(Date.UTC(Number(m[1]), 0, 4));
+    const dow = jan4.getUTCDay() || 7;
+    jan4.setUTCDate(jan4.getUTCDate() - (dow - 1) + (Number(m[2]) - 1 + deltaWeeks) * 7);
+    return isoWeekKey(jan4.toISOString().slice(0, 10));
+  }
+
+  /**
+   * Racha de semanas con prep: semanas seguidas con al menos una casilla hecha.
+   * Si la semana actual aún no tiene nada, cuenta desde la anterior (no se rompe a mitad de semana).
+   */
+  function weekStreak(done, currentWeekKey) {
+    const map = isPlainObject(done) ? done : {};
+    const hasAny = function (wk) {
+      const w = map[wk];
+      if (!isPlainObject(w)) return false;
+      return Object.keys(w).some(function (d) {
+        return isPlainObject(w[d]) && Object.keys(w[d]).some(function (c) { return w[d][c] === true; });
+      });
+    };
+    let wk = currentWeekKey;
+    if (!wk) return { weeks: 0, includesCurrent: false };
+    const includesCurrent = hasAny(wk);
+    if (!includesCurrent) wk = weekKeyOffset(wk, -1);
+    let count = 0;
+    while (wk && hasAny(wk) && count < 60) {
+      count++;
+      wk = weekKeyOffset(wk, -1);
+    }
+    return { weeks: count, includesCurrent: includesCurrent };
+  }
+
+  /** Gramos de cada componente que gasta el texto de una comida (para descontar del stock). */
+  function componentNeedsForText(text, deps) {
+    const d = isPlainObject(deps) ? deps : {};
+    const parse = createParseCache(d.NutritionParser || DefaultParser);
+    const per = {};
+    const items = parse(text);
+    for (let i = 0; i < items.length; i++) {
+      const comp = COMPONENT_BY_FOOD[items[i].foodId];
+      if (comp) per[comp.id] = (per[comp.id] || 0) + Math.max(0, Number(items[i].grams) || 0);
+    }
+    return Object.keys(per).filter(function (k) { return per[k] > 0; })
+      .map(function (k) { return { componentId: k, grams: Math.round(per[k]) }; });
+  }
+
+  /** Igual, pero resolviendo la comida real de un día (plan aleatorio, cambios, opción elegida). */
+  function componentNeedsForMeal(plan, state, dayId, mealKey, deps) {
+    const d = isPlainObject(deps) ? deps : {};
+    const calc = d.Calculator || DefaultCalc;
+    const day = (Array.isArray(plan) ? plan : []).find(function (x) { return x && x.id === dayId; });
+    if (!day || !calc || typeof calc.resolveDayPlan !== 'function') return [];
+    const resolved = calc.resolveDayPlan(day, isPlainObject(state) ? state : {});
+    const slot = resolved && resolved.slots ? resolved.slots[mealKey] : null;
+    return slot ? componentNeedsForText(slot.texto, d) : [];
+  }
+
+  /**
+   * Pasos de la sesión guiada, ordenados por el cuello de botella: horno primero, luego
+   * lo de cocción pasiva más larga (con su temporizador) y al final lo rápido; cierre con
+   * enfriar, repartir, congelar y etiquetar.
+   */
+  function buildSessionSteps(session) {
+    const comps = session && Array.isArray(session.components) ? session.components.slice() : [];
+    const steps = [];
+    if (!comps.length) return steps;
+    if (comps.some(function (c) { return c.station === 'horno'; })) {
+      steps.push({ id: 'horno', kind: 'prep', title: 'Enciende el horno a 200 °C', detail: 'Mientras se calienta, prepara lo que va al horno.', timerMin: 0, compIds: [] });
+    }
+    comps.sort(function (a, b) {
+      if (b.minutes.passive !== a.minutes.passive) return b.minutes.passive - a.minutes.passive;
+      if (a.station !== b.station) return a.station === 'horno' ? -1 : 1;
+      return a.id < b.id ? -1 : 1;
+    });
+    for (let i = 0; i < comps.length; i++) {
+      const c = comps[i];
+      steps.push({
+        id: 'c-' + c.id, kind: 'cook', compIds: [c.id],
+        title: c.name + ' · ' + Math.round(c.grams) + ' g',
+        detail: c.hint + (c.minutes.passive ? ' Unos ' + c.minutes.active + ' min de trabajo y ' + c.minutes.passive + ' min de ' + (c.station === 'horno' ? 'horno' : 'fuego') + '.' : ' Unos ' + c.minutes.active + ' min.'),
+        timerMin: c.minutes.passive
+      });
+    }
+    const frozen = comps.filter(function (c) { return c.freezeGrams > 0; });
+    steps.push({
+      id: 'cierre', kind: 'finish', compIds: [],
+      title: 'Enfría, reparte y etiqueta',
+      detail: 'Nada más de 2 h fuera de la nevera; táperes poco profundos (≤ 5 cm). ' +
+        (frozen.length ? 'Al congelador: ' + frozen.map(function (c) { return c.name + ' ' + Math.round(c.freezeGrams) + ' g'; }).join(', ') + '. ' : '') +
+        'Recalienta solo la ración que vayas a comer.',
+      timerMin: 0
+    });
+    return steps;
+  }
+
+  /** Texto de etiqueta de táper por componente de una sesión. */
+  function taperLabels(session, weekStart) {
+    const comps = session && Array.isArray(session.components) ? session.components : [];
+    const madeOn = dateOfWeekDay(weekStart, session ? session.dayId : null, false);
+    const out = [];
+    for (let i = 0; i < comps.length; i++) {
+      const c = comps[i];
+      const forUses = function (mode) {
+        return c.uses.filter(function (u) { return u.mode === mode; })
+          .map(function (u) { return DAY_SHORT[u.dayId] + ' ' + (u.mealKey === 'post' ? 'merienda' : u.mealKey) + (u.nextWeek ? ' (sig.)' : ''); }).join(', ');
+      };
+      if (c.fridgeGrams > 0) {
+        out.push({ compId: c.id, place: 'nevera', text: c.name + ' · ' + Math.round(c.fridgeGrams) + ' g · hecho ' + shortDateLabel(madeOn) + ' · nevera hasta ' + shortDateLabel(addDaysIso(madeOn, c.fridgeDays)) + ' · ' + forUses('fridge') });
+      }
+      if (c.freezeGrams > 0) {
+        out.push({ compId: c.id, place: 'congelador', text: c.name + ' · ' + Math.round(c.freezeGrams) + ' g · congelado ' + shortDateLabel(madeOn) + ' · descongelar la víspera · ' + forUses('freeze') });
+      }
+    }
+    return out;
+  }
+
+  /** Avisos del stock: vencido, vence hoy y vence mañana (solo items con gramos). */
+  function stockAlerts(stock, todayIso) {
+    const list = Array.isArray(stock) ? stock : [];
+    const tomorrow = addDaysIso(todayIso, 1);
+    const res = { expired: [], today: [], tomorrow: [] };
+    if (!tomorrow) return res;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (!it || !(Number(it.grams) > 0) || typeof it.useBy !== 'string') continue;
+      if (it.useBy < todayIso) res.expired.push(it);
+      else if (it.useBy === todayIso) res.today.push(it);
+      else if (it.useBy === tomorrow) res.tomorrow.push(it);
+    }
+    return res;
+  }
+
+  /** Lo que hay que sacar del congelador hoy (para mañana) según el plan de la semana. */
+  function thawReminders(prepResult, todayIso) {
+    const r = isPlainObject(prepResult) ? prepResult : {};
+    const tomorrow = addDaysIso(todayIso, 1);
+    const out = [];
+    if (!tomorrow || !Array.isArray(r.sessions)) return out;
+    for (let s = 0; s < r.sessions.length; s++) {
+      const comps = r.sessions[s].components || [];
+      for (let c = 0; c < comps.length; c++) {
+        const uses = comps[c].uses || [];
+        for (let u = 0; u < uses.length; u++) {
+          if (uses[u].mode !== 'freeze') continue;
+          // El plan se repite cada semana: un uso «de la semana siguiente» también es,
+          // en esta semana, lo que dejó congelado la sesión del ciclo anterior.
+          const when = dateOfWeekDay(r.weekStart, uses[u].dayId, uses[u].nextWeek);
+          if (when === tomorrow || (uses[u].nextWeek && addDaysIso(when, -7) === tomorrow)) {
+            out.push({ compId: comps[c].id, name: comps[c].name, grams: uses[u].grams, dayId: uses[u].dayId, mealKey: uses[u].mealKey });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   return {
     WEEK_DAYS: WEEK_DAYS.slice(),
     DAY_SHORT: Object.assign({}, DAY_SHORT),
@@ -17000,7 +17486,18 @@
     resolveCookDays: resolveCookDays,
     resolveSessionMinutes: resolveSessionMinutes,
     estimateSessionMinutes: estimateSessionMinutes,
-    computeWeekPrep: computeWeekPrep
+    computeWeekPrep: computeWeekPrep,
+    addDaysIso: addDaysIso,
+    shortDateLabel: shortDateLabel,
+    dateOfWeekDay: dateOfWeekDay,
+    weekKeyOffset: weekKeyOffset,
+    weekStreak: weekStreak,
+    componentNeedsForText: componentNeedsForText,
+    componentNeedsForMeal: componentNeedsForMeal,
+    buildSessionSteps: buildSessionSteps,
+    taperLabels: taperLabels,
+    stockAlerts: stockAlerts,
+    thawReminders: thawReminders
   };
 });
 
@@ -24817,8 +25314,29 @@
       '</div>'
     );
 
+    // Plan de Acción: lo que ya está preparado en nevera o congelador, para no comprarlo dos veces.
+    var stockList = (st.prep && Array.isArray(st.prep.stock) ? st.prep.stock : []).filter(function (it) {
+      return it && Number(it.grams) > 0 && typeof it.name === 'string';
+    });
+    var stockHtml = '';
+    if (stockList.length) {
+      var byName = {};
+      var order = [];
+      for (var si = 0; si < stockList.length; si++) {
+        var it = stockList[si];
+        var key = it.name + '|' + (it.place === 'congelador' ? 'congelador' : 'nevera');
+        if (!byName[key]) { byName[key] = { name: it.name, place: it.place === 'congelador' ? 'congelador' : 'nevera', grams: 0 }; order.push(key); }
+        byName[key].grams += Math.round(Number(it.grams) || 0);
+      }
+      stockHtml = '<div data-testid="shop-prep-stock" class="bg-sky-50 border border-sky-200 rounded-2xl p-4 text-sm text-sky-900">' +
+        '<b>Ya tienes preparado:</b> ' + order.map(function (k) { var x = byName[k]; return escapeHtml(x.name) + ' ' + x.grams + ' g (' + x.place + ')'; }).join(' · ') +
+        '. Revisa sus ingredientes antes de comprarlos.' +
+      '</div>';
+    }
+
     return (
       '<div class="animate-fade-in space-y-5 min-w-0 max-w-full">' +
+        stockHtml +
         '<div class="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-6 shadow-xs">' +
           '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">' +
             '<div>' +
@@ -24927,7 +25445,9 @@
       Prep: d.PrepPlanner || DefaultPrep || g.PrepPlanner,
       plan: Array.isArray(d.plan) ? d.plan : (Data && Array.isArray(Data.PLAN_SEMANAL) ? Data.PLAN_SEMANAL : []),
       todayIso: typeof d.todayIso === 'string' ? d.todayIso : localTodayIso(),
-      planDeps: { Calculator: d.Calculator, NutritionParser: d.NutritionParser, FoodDB: d.FoodDB }
+      planDeps: { Calculator: d.Calculator, NutritionParser: d.NutritionParser, FoodDB: d.FoodDB },
+      ui: d.ui && typeof d.ui === 'object' ? d.ui : null,
+      nowMs: typeof d.nowMs === 'number' ? d.nowMs : Date.now()
     };
   }
 
@@ -25074,8 +25594,140 @@
         '</header>' +
         body +
         over +
+        (session.components.length
+          ? '<div class="mt-3 flex flex-wrap gap-2">' +
+              '<button type="button" data-testid="btn-prep-session-open-' + esc(session.dayId) + '" data-action="prep-session-open" data-day="' + esc(session.dayId) + '" class="min-h-[2.75rem] px-4 rounded-xl text-sm font-bold bg-indigo-600 text-white hover:bg-indigo-700">Empezar sesión</button>' +
+              '<button type="button" data-testid="btn-prep-copy-labels-' + esc(session.dayId) + '" data-action="prep-copy-labels" data-day="' + esc(session.dayId) + '" class="min-h-[2.75rem] px-4 rounded-xl text-sm font-bold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">Copiar etiquetas</button>' +
+            '</div>'
+          : '') +
       '</section>'
     );
+  }
+
+  function renderAlerts(prep, st, ctx) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var stock = st.prep && Array.isArray(st.prep.stock) ? st.prep.stock : [];
+    var alerts = typeof Prep.stockAlerts === 'function' ? Prep.stockAlerts(stock, ctx.todayIso) : { expired: [], today: [], tomorrow: [] };
+    var thaw = typeof Prep.thawReminders === 'function' ? Prep.thawReminders(prep, ctx.todayIso) : [];
+    var rows = [];
+    function where(it) { return it.place === 'congelador' ? 'congelador' : 'nevera'; }
+    alerts.expired.forEach(function (it) {
+      rows.push('<li class="text-rose-700"><b>Caducado:</b> ' + esc(it.name) + ' (' + esc(formatGrams(it.grams)) + ', ' + where(it) + ', era hasta ' + esc(Prep.shortDateLabel(it.useBy)) + '). Mejor tirarlo.</li>');
+    });
+    alerts.today.forEach(function (it) {
+      rows.push('<li class="text-amber-800"><b>Vence hoy:</b> ' + esc(it.name) + ' (' + esc(formatGrams(it.grams)) + ', ' + where(it) + '). Cómelo hoy o pásalo al congelador.</li>');
+    });
+    alerts.tomorrow.forEach(function (it) {
+      rows.push('<li class="text-slate-700"><b>Vence mañana:</b> ' + esc(it.name) + ' (' + esc(formatGrams(it.grams)) + ', ' + where(it) + ').</li>');
+    });
+    thaw.forEach(function (t) {
+      rows.push('<li class="text-sky-800"><b>Saca del congelador esta noche:</b> ' + esc(t.name) + ' (' + esc(formatGrams(t.grams)) + ') para mañana ' + esc(mealShort(t.mealKey, '')) + '.</li>');
+    });
+    if (!rows.length) return '';
+    return '<section data-testid="prep-alerts" class="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5"><h3 class="text-sm font-bold text-amber-900 mb-1.5">Avisos de hoy</h3><ul class="grid gap-1 text-sm">' + rows.join('') + '</ul></section>';
+  }
+
+  function renderStock(st, ctx) {
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var stock = (st.prep && Array.isArray(st.prep.stock) ? st.prep.stock : []).filter(function (it) { return it && Number(it.grams) > 0; });
+    stock.sort(function (a, b) {
+      if (a.place !== b.place) return a.place === 'nevera' ? -1 : 1;
+      return a.useBy < b.useBy ? -1 : (a.useBy > b.useBy ? 1 : (a.id < b.id ? -1 : 1));
+    });
+    var body;
+    if (!stock.length) {
+      body = '<p class="text-sm text-slate-500">Vacío. Lo que marques como hecho en una sesión aparece aquí con su fecha, y se descuenta solo al marcar como hecha la comida que lo usa.</p>';
+    } else {
+      body = '<ul class="grid gap-2">' + stock.map(function (it) {
+        var expired = it.useBy < ctx.todayIso;
+        var today = it.useBy === ctx.todayIso;
+        var tone = expired ? 'text-rose-700' : (today ? 'text-amber-700' : 'text-slate-500');
+        var idAttr = esc(it.id);
+        return '<li data-testid="prep-stock-item-' + idAttr + '" class="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 rounded-xl border border-slate-200">' +
+          '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' + (it.place === 'congelador' ? 'bg-sky-50 text-sky-700 border border-sky-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200') + '">' + (it.place === 'congelador' ? 'Congelador' : 'Nevera') + '</span>' +
+          '<span class="min-w-0 flex-1"><b class="text-slate-900">' + esc(it.name) + '</b> · <span data-testid="prep-stock-grams-' + idAttr + '" class="font-semibold text-slate-800">' + esc(formatGrams(it.grams)) + '</span>' +
+            '<span class="block text-xs ' + tone + '">' + (expired ? 'Caducado · ' : '') + 'hecho ' + esc(Prep.shortDateLabel(it.madeOn)) + ' · hasta ' + esc(Prep.shortDateLabel(it.useBy)) + '</span></span>' +
+          '<span class="flex flex-wrap gap-1.5">' +
+            '<button type="button" data-testid="btn-prep-stock-minus-' + idAttr + '" data-action="prep-stock-adjust" data-id="' + idAttr + '" data-delta="-50" aria-label="' + esc('Quitar 50 g de ' + it.name) + '" class="min-w-[2.75rem] min-h-[2.75rem] px-2 rounded-xl text-sm font-bold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50">−50 g</button>' +
+            (it.place === 'nevera' ? '<button type="button" data-testid="btn-prep-stock-freeze-' + idAttr + '" data-action="prep-stock-freeze" data-id="' + idAttr + '" class="min-h-[2.75rem] px-3 rounded-xl text-sm font-bold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100">Al congelador</button>' : '') +
+            '<button type="button" data-testid="btn-prep-stock-remove-' + idAttr + '" data-action="prep-stock-remove" data-id="' + idAttr + '" class="min-h-[2.75rem] px-3 rounded-xl text-sm font-bold bg-white text-slate-600 border border-slate-300 hover:bg-slate-50">Gastado</button>' +
+          '</span>' +
+        '</li>';
+      }).join('') + '</ul>';
+    }
+    return '<section data-testid="prep-stock" class="bg-white rounded-2xl border border-[#E2E8F0] p-4 sm:p-5 shadow-xs">' +
+      '<h3 class="text-base font-bold text-slate-900 mb-2">Nevera y congelador</h3>' + body + '</section>';
+  }
+
+  function formatTimer(ms) {
+    var total = Math.max(0, Math.ceil(ms / 1000));
+    var m = Math.floor(total / 60);
+    var sec = total % 60;
+    return m + ':' + (sec < 10 ? '0' + sec : String(sec));
+  }
+
+  /** Modo sesión a pantalla completa (estado efímero en deps.ui.prepSession). */
+  function renderSessionMode(prep, ctx) {
+    var ui = ctx.ui;
+    var ps = ui && ui.prepSession && typeof ui.prepSession === 'object' ? ui.prepSession : null;
+    if (!ps) return '';
+    var esc = ctx.Fmt.escapeHtml;
+    var Prep = ctx.Prep;
+    var session = prep.sessions.filter(function (s) { return s.dayId === ps.dayId; })[0];
+    if (!session) return '';
+    var steps = Prep.buildSessionSteps(session);
+    var doneMap = ps.done && typeof ps.done === 'object' ? ps.done : {};
+    var timers = ps.timers && typeof ps.timers === 'object' ? ps.timers : {};
+    var doneCount = steps.filter(function (s) { return doneMap[s.id]; }).length;
+    var currentId = null;
+    for (var i = 0; i < steps.length; i++) { if (!doneMap[steps[i].id]) { currentId = steps[i].id; break; } }
+    var labels = Prep.taperLabels(session, prep.weekStart);
+
+    var list = steps.map(function (step, idx) {
+      var done = Boolean(doneMap[step.id]);
+      var isCurrent = step.id === currentId;
+      var timerHtml = '';
+      if (step.timerMin > 0) {
+        var ends = Number(timers[step.id]) || 0;
+        if (ends > 0) {
+          var left = ends - ctx.nowMs;
+          timerHtml = '<span class="inline-flex items-center gap-2">' +
+            '<span data-testid="prep-timer-' + esc(step.id) + '" data-prep-timer-ends="' + ends + '" class="font-mono text-lg font-bold ' + (left <= 0 ? 'text-amber-300' : 'text-white') + '">' + (left <= 0 ? '¡Listo!' : formatTimer(left)) + '</span>' +
+            '<button type="button" data-action="prep-timer-stop" data-step="' + esc(step.id) + '" class="min-h-[2.75rem] px-3 rounded-xl text-sm font-bold bg-white/15 text-white hover:bg-white/25">Parar</button></span>';
+        } else {
+          timerHtml = '<button type="button" data-testid="btn-prep-timer-' + esc(step.id) + '" data-action="prep-timer-start" data-step="' + esc(step.id) + '" data-min="' + step.timerMin + '" class="min-h-[2.75rem] px-3 rounded-xl text-sm font-bold bg-white/15 text-white hover:bg-white/25">Temporizador ' + step.timerMin + ' min</button>';
+        }
+      }
+      var extra = step.kind === 'finish' && labels.length
+        ? '<div class="mt-2 grid gap-1">' + labels.map(function (l) { return '<p class="text-xs text-white/80 bg-white/10 rounded-lg px-2 py-1">' + esc(l.text) + '</p>'; }).join('') +
+            '<button type="button" data-action="prep-copy-labels" data-day="' + esc(session.dayId) + '" class="justify-self-start mt-1 min-h-[2.75rem] px-3 rounded-xl text-sm font-bold bg-white/15 text-white hover:bg-white/25">Copiar etiquetas</button></div>'
+        : '';
+      return '<li data-testid="prep-step-' + esc(step.id) + '" class="flex gap-3 p-3 sm:p-4 rounded-2xl ' + (isCurrent ? 'bg-white/15 ring-2 ring-indigo-400' : 'bg-white/5') + '">' +
+        '<button type="button" data-testid="btn-prep-step-' + esc(step.id) + '" data-action="prep-step-toggle" data-step="' + esc(step.id) + '" aria-pressed="' + (done ? 'true' : 'false') + '" aria-label="' + esc((done ? 'Desmarcar paso: ' : 'Paso hecho: ') + step.title) + '" class="shrink-0 w-11 h-11 rounded-xl border-2 flex items-center justify-center ' + (done ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-white/40 text-transparent') + '">' +
+          '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg></button>' +
+        '<div class="min-w-0 flex-1 grid gap-1.5">' +
+          '<p class="text-xs font-bold text-white/60">Paso ' + (idx + 1) + ' de ' + steps.length + '</p>' +
+          '<p class="text-lg sm:text-xl font-bold text-white ' + (done ? 'line-through opacity-60' : '') + '">' + esc(step.title) + '</p>' +
+          '<p class="text-sm text-white/80">' + esc(step.detail) + '</p>' +
+          (timerHtml ? '<div>' + timerHtml + '</div>' : '') +
+          extra +
+        '</div></li>';
+    }).join('');
+
+    return '<div data-testid="prep-session-mode" role="dialog" aria-modal="true" aria-label="' + esc('Sesión de cocina del ' + session.dayName) + '" class="fixed inset-0 z-50 bg-slate-950/95 overflow-y-auto">' +
+      '<div class="max-w-2xl mx-auto px-4 py-5 sm:py-8 grid gap-4">' +
+        '<header class="flex items-start justify-between gap-3">' +
+          '<div><h2 class="text-2xl font-extrabold text-white">Sesión del ' + esc(session.dayName.toLowerCase()) + '</h2>' +
+            '<p class="text-sm text-white/70">~' + session.estimatedMinutes + ' min · ' + doneCount + ' de ' + steps.length + ' pasos' +
+            (ps.wakeLock ? ' · <span data-testid="prep-wakelock-on" class="text-emerald-300 font-semibold">pantalla siempre encendida</span>' : '') + '</p></div>' +
+          '<button type="button" data-testid="btn-prep-session-close" data-action="prep-session-close" aria-label="Cerrar sesión" class="shrink-0 w-11 h-11 rounded-xl bg-white/10 text-white hover:bg-white/20 flex items-center justify-center">' +
+            '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg></button>' +
+        '</header>' +
+        '<ol class="grid gap-3">' + list + '</ol>' +
+        '<button type="button" data-testid="btn-prep-session-finish" data-action="prep-session-finish" data-day="' + esc(session.dayId) + '" data-week="' + esc(prep.weekKey) + '" class="min-h-[3rem] rounded-2xl text-base font-extrabold bg-emerald-500 text-white hover:bg-emerald-600">Terminar sesión y guardar en el stock</button>' +
+      '</div></div>';
   }
 
   function renderSameDay(prep, ctx) {
@@ -25115,6 +25767,7 @@
       return (d.getUTCDay() + 6) % 7;
     })();
     var todayDayId = todayIdx >= 0 ? Prep.WEEK_DAYS[todayIdx] : null;
+    var streak = typeof Prep.weekStreak === 'function' && st.prep ? Prep.weekStreak(st.prep.done, prep.weekKey) : { weeks: 0 };
     var pct = prep.totals.components > 0 ? Math.round((prep.totals.done / prep.totals.components) * 100) : 0;
 
     var sessions = prep.sessions.length
@@ -25130,6 +25783,7 @@
               '<p data-testid="prep-summary" class="text-sm text-slate-600 mt-1">Semana del ' + esc(dayDateLabel(monday, 0)) + ' · ' +
                 prep.sessions.length + (prep.sessions.length === 1 ? ' sesión' : ' sesiones') + ' · ~' + prep.totals.minutes + ' min de cocina · te ahorra ~' + prep.totals.savedMinutes + ' min entre semana</p>' +
               '<p class="text-xs text-slate-500 mt-1">Calculado con tu menú real de esta semana (plan aleatorio, cambios y opción elegida).</p>' +
+              (streak.weeks > 0 ? '<p data-testid="prep-streak" class="text-xs font-bold text-emerald-700 mt-1">Racha: ' + streak.weeks + (streak.weeks === 1 ? ' semana' : ' semanas') + ' seguidas con prep</p>' : '') +
             '</div>' +
             '<div class="w-full sm:w-56">' +
               '<div class="flex justify-between text-xs font-bold text-slate-600 mb-1"><span>Prep hecho</span><span data-testid="prep-progress-text">' + prep.totals.done + '/' + prep.totals.components + '</span></div>' +
@@ -25137,9 +25791,12 @@
             '</div>' +
           '</div>' +
         '</section>' +
+        renderAlerts(prep, st, ctx) +
         renderCookDays(prep, ctx) +
         sessions +
+        renderStock(st, ctx) +
         renderSameDay(prep, ctx) +
+        renderSessionMode(prep, ctx) +
       '</div>'
     );
   }
@@ -34923,12 +35580,19 @@
       return targetState;
     }
 
+    function pruneLoadedState(targetState) {
+      return (typeof State.pruneEmptyStock === 'function')
+        ? State.pruneEmptyStock(targetState, localTodayIso())
+        : targetState;
+    }
+
     var state = (!cloudInitiallyConfigured && typeof State.loadState === 'function')
       ? State.loadState()
       : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
     if (!cloudInitiallyConfigured) {
       state = mergeLocalSharedDishesIntoState(state);
     }
+    state = pruneLoadedState(state);
     // Transient UI filters reset on fresh load (matching original.html behavior)
     state.shopSearch = '';
     state.semanalSubView = 'timeline';
@@ -34948,6 +35612,7 @@
     var ui = {
       confirmDeleteDishId: null,
       confirmDeleteReviewId: null,
+      prepSession: null,
       lastRandomOptions: {
         noAdjacentRepeat: true,
         balanced: false,
@@ -35042,6 +35707,271 @@
         index: 0
       }
     };
+
+    var prepWakeLockSentinel = null;
+    var prepTimerIntervalId = null;
+
+    function computePrep() {
+      if (!mods.PrepPlanner || typeof mods.PrepPlanner.computeWeekPrep !== 'function') {
+        return null;
+      }
+      return mods.PrepPlanner.computeWeekPrep(
+        plan,
+        state,
+        { Calculator: Calculator, NutritionParser: mods.NutritionParser, FoodDB: FoodDB },
+        { todayIso: localTodayIso() }
+      );
+    }
+
+    function getPrepMealRef(dayId, mealKey) {
+      if (!mods.PrepPlanner || typeof mods.PrepPlanner.isoWeekKey !== 'function') return '';
+      var wk = mods.PrepPlanner.isoWeekKey(localTodayIso());
+      if (!wk || !dayId || !mealKey) return '';
+      return wk + ':' + dayId + ':' + mealKey;
+    }
+
+    function syncMealStock(dayId, mealKey, isDone) {
+      var mealRef = getPrepMealRef(dayId, mealKey);
+      if (!mealRef) return;
+      if (isDone) {
+        if (mods.PrepPlanner && typeof mods.PrepPlanner.componentNeedsForMeal === 'function' && typeof State.consumeStockForMeal === 'function') {
+          var needs = mods.PrepPlanner.componentNeedsForMeal(
+            plan,
+            state,
+            dayId,
+            mealKey,
+            { Calculator: Calculator, NutritionParser: mods.NutritionParser, FoodDB: FoodDB }
+          );
+          state = State.consumeStockForMeal(state, mealRef, needs);
+        }
+      } else if (typeof State.restoreStockForMeal === 'function') {
+        state = State.restoreStockForMeal(state, mealRef);
+      }
+    }
+
+    function findPrepSession(prepResult, dayId) {
+      if (!prepResult || !Array.isArray(prepResult.sessions)) return null;
+      for (var i = 0; i < prepResult.sessions.length; i++) {
+        if (prepResult.sessions[i] && prepResult.sessions[i].dayId === dayId) {
+          return prepResult.sessions[i];
+        }
+      }
+      return null;
+    }
+
+    function findPrepComponent(prepResult, dayId, compId) {
+      var session = findPrepSession(prepResult, dayId);
+      if (!session) return null;
+      var lists = [session.components || [], session.overBudget || []];
+      for (var l = 0; l < lists.length; l++) {
+        for (var i = 0; i < lists[l].length; i++) {
+          if (lists[l][i] && lists[l][i].id === compId) {
+            return lists[l][i];
+          }
+        }
+      }
+      return null;
+    }
+
+    function addPrepComponentToStock(weekKey, dayId, comp) {
+      if (!comp || typeof State.addSessionStock !== 'function') return;
+      state = State.addSessionStock(state, {
+        weekKey: weekKey,
+        dayId: dayId,
+        componentId: comp.id,
+        name: comp.name,
+        fridgeGrams: comp.fridgeGrams,
+        freezeGrams: comp.freezeGrams,
+        fridgeDays: comp.fridgeDays,
+        madeOn: localTodayIso()
+      });
+    }
+
+    function formatPrepTimerMs(ms) {
+      var total = Math.max(0, Math.ceil(ms / 1000));
+      var m = Math.floor(total / 60);
+      var sec = total % 60;
+      return m + ':' + (sec < 10 ? '0' + sec : String(sec));
+    }
+
+    function playPrepTimerBeep() {
+      try {
+        var AudioCtx = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) || null;
+        if (!AudioCtx) return;
+        var audioCtx = new AudioCtx();
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.value = 0.15;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.25);
+        osc.onended = function () {
+          try { audioCtx.close(); } catch (_eClose) {}
+        };
+      } catch (_eAudio) {}
+    }
+
+    function stopPrepTicker() {
+      if (prepTimerIntervalId !== null) {
+        clearInterval(prepTimerIntervalId);
+        prepTimerIntervalId = null;
+      }
+    }
+
+    function hasActivePrepTimers() {
+      return Boolean(ui.prepSession && ui.prepSession.timers && Object.keys(ui.prepSession.timers).length > 0);
+    }
+
+    function tickPrepTimers() {
+      if (!hasActivePrepTimers()) {
+        stopPrepTicker();
+        return;
+      }
+      var now = Date.now();
+      var nodes = document.querySelectorAll('[data-prep-timer-ends]');
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        var ends = Number(node.getAttribute('data-prep-timer-ends')) || 0;
+        if (ends <= 0) continue;
+        var left = ends - now;
+        node.textContent = left <= 0 ? '¡Listo!' : formatPrepTimerMs(left);
+      }
+      var timers = ui.prepSession.timers;
+      var fired = ui.prepSession.fired || (ui.prepSession.fired = {});
+      var stepKeys = Object.keys(timers);
+      for (var k = 0; k < stepKeys.length; k++) {
+        var stepKey = stepKeys[k];
+        var endsAt = Number(timers[stepKey]) || 0;
+        if (endsAt > 0 && endsAt - now <= 0 && !fired[stepKey]) {
+          fired[stepKey] = true;
+          try {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+              navigator.vibrate([300, 150, 300]);
+            }
+          } catch (_eVib) {}
+          playPrepTimerBeep();
+          showToast('Temporizador listo');
+        }
+      }
+    }
+
+    function startPrepTicker() {
+      if (prepTimerIntervalId !== null) return;
+      if (!hasActivePrepTimers()) return;
+      prepTimerIntervalId = setInterval(tickPrepTimers, 1000);
+    }
+
+    function escapeSelectorAttr(val) {
+      return String(val == null ? '' : val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
+    function renderKeepingFocus() {
+      var selector = null;
+      try {
+        var container = document.getElementById('app-content');
+        var active = document.activeElement;
+        if (container && active && typeof container.contains === 'function' && container.contains(active) && typeof active.getAttribute === 'function') {
+          var testId = active.getAttribute('data-testid');
+          if (testId) {
+            selector = '[data-testid="' + escapeSelectorAttr(testId) + '"]';
+          } else {
+            var act = active.getAttribute('data-action');
+            if (act) {
+              selector = '[data-action="' + escapeSelectorAttr(act) + '"]';
+              var extraAttrs = ['data-step', 'data-day', 'data-id'];
+              for (var i = 0; i < extraAttrs.length; i++) {
+                var attrVal = active.getAttribute(extraAttrs[i]);
+                if (attrVal) {
+                  selector += '[' + extraAttrs[i] + '="' + escapeSelectorAttr(attrVal) + '"]';
+                }
+              }
+            }
+          }
+        }
+      } catch (_eSel) {}
+
+      render();
+
+      if (selector) {
+        try {
+          var rootContent = document.getElementById('app-content');
+          var target = rootContent && typeof rootContent.querySelector === 'function'
+            ? rootContent.querySelector(selector)
+            : null;
+          if (target && typeof target.focus === 'function') {
+            target.focus({ preventScroll: true });
+          }
+        } catch (_eFocus) {}
+      }
+    }
+
+    function releasePrepWakeLock() {
+      var s = prepWakeLockSentinel;
+      prepWakeLockSentinel = null;
+      if (s && typeof s.release === 'function') {
+        try {
+          var p = s.release();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (_eRel) {}
+      }
+    }
+
+    function requestPrepWakeLock() {
+      if (!ui.prepSession) return;
+      try {
+        if (typeof navigator === 'undefined' || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+          return;
+        }
+        navigator.wakeLock.request('screen').then(function (sentinel) {
+          if (!ui.prepSession) {
+            try {
+              if (sentinel && typeof sentinel.release === 'function') {
+                var rp = sentinel.release();
+                if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+              }
+            } catch (_eLateRel) {}
+            return;
+          }
+          prepWakeLockSentinel = sentinel;
+          ui.prepSession.wakeLock = true;
+          if (sentinel && typeof sentinel.addEventListener === 'function') {
+            sentinel.addEventListener('release', function () {
+              if (prepWakeLockSentinel === sentinel) {
+                prepWakeLockSentinel = null;
+              }
+              if (ui.prepSession) {
+                ui.prepSession.wakeLock = false;
+                renderKeepingFocus();
+              }
+            });
+          }
+          renderKeepingFocus();
+        }).catch(function () {});
+      } catch (_eWl) {}
+    }
+
+    function closePrepSession(restoreFocus) {
+      var closedDay = ui.prepSession ? ui.prepSession.dayId : '';
+      releasePrepWakeLock();
+      stopPrepTicker();
+      ui.prepSession = null;
+      if (document && document.body && document.body.classList) {
+        document.body.classList.remove('overflow-hidden');
+      }
+      render();
+      if (restoreFocus && closedDay) {
+        try {
+          var rootContent = document.getElementById('app-content');
+          var openBtn = rootContent && rootContent.querySelector('[data-testid="btn-prep-session-open-' + closedDay + '"]');
+          if (openBtn && typeof openBtn.focus === 'function') {
+            openBtn.focus({ preventScroll: true });
+          }
+        } catch (_eCloseFocus) {}
+      }
+    }
 
     function formatSyncTime() {
       var now = new Date();
@@ -36826,6 +37756,7 @@
       var localState = typeof State.loadState === 'function'
         ? State.loadState(undefined, accountId)
         : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
+      localState = pruneLoadedState(localState);
       localState.shopSearch = '';
       localState.semanalSubView = 'timeline';
 
@@ -36869,6 +37800,7 @@
               if (pullRes.updatedAt && !migrated.updatedAt) {
                 migrated.updatedAt = pullRes.updatedAt;
               }
+              migrated = pruneLoadedState(migrated);
               migrated.shopSearch = '';
               migrated.semanalSubView = 'timeline';
               state = migrated;
@@ -37242,6 +38174,7 @@
           ? State.loadState()
           : (typeof State.createDefaultState === 'function' ? State.createDefaultState() : {});
         state = mergeLocalSharedDishesIntoState(state);
+        state = pruneLoadedState(state);
         state.shopSearch = '';
         state.semanalSubView = 'timeline';
         renderAuthAndAccountOverlays();
@@ -37762,9 +38695,19 @@
       });
     }
 
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && ui.prepSession && !prepWakeLockSentinel) {
+        requestPrepWakeLock();
+      }
+    });
+
     // Escape key closes open modals; ArrowLeft/ArrowRight navigate lightbox
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        if (ui.prepSession) {
+          closePrepSession(true);
+          return;
+        }
         var escHost = getResolverHost();
         if (escHost && escHost.modal.resolver) {
           escHost.modal.resolver = null;
@@ -37854,6 +38797,7 @@
           var mKey = btn.dataset.meal;
           var nextDone = !isMealCompleted(state, mDay, mKey);
           setMealCompleted(state, mDay, mKey, nextDone);
+          syncMealStock(mDay, mKey, nextDone);
           persist();
           render();
           return;
@@ -37867,6 +38811,7 @@
           var targetVal = !allDone;
           for (var ai = 0; ai < activeKeys.length; ai++) {
             setMealCompleted(state, tDay.id, activeKeys[ai], targetVal);
+            syncMealStock(tDay.id, activeKeys[ai], targetVal);
           }
           persist();
           render();
@@ -37998,6 +38943,21 @@
           var prepComp = btn.dataset.comp || '';
           if (typeof State.togglePrepDone === 'function') {
             state = State.togglePrepDone(state, prepWeek, prepDay, prepComp);
+            var isNowDone = Boolean(
+              state.prep &&
+              state.prep.done &&
+              state.prep.done[prepWeek] &&
+              state.prep.done[prepWeek][prepDay] &&
+              state.prep.done[prepWeek][prepDay][prepComp] === true
+            );
+            if (isNowDone) {
+              var prepCompObj = findPrepComponent(computePrep(), prepDay, prepComp);
+              if (prepCompObj) {
+                addPrepComponentToStock(prepWeek, prepDay, prepCompObj);
+              }
+            } else if (typeof State.removeSessionStock === 'function') {
+              state = State.removeSessionStock(state, prepWeek, prepDay, prepComp);
+            }
             persist();
             render();
             if (prepDay && prepComp) {
@@ -38009,6 +38969,171 @@
               } catch (_errFocusToggle) {}
             }
           }
+          return;
+        }
+        if (action === 'prep-stock-adjust') {
+          var adjId = btn.dataset.id || '';
+          var adjDelta = Number(btn.dataset.delta);
+          if (adjId && typeof State.adjustStockGrams === 'function') {
+            state = State.adjustStockGrams(state, adjId, adjDelta);
+            persist();
+            render();
+            try {
+              var minusBtn = appContent.querySelector('[data-testid="btn-prep-stock-minus-' + adjId + '"]');
+              if (minusBtn && typeof minusBtn.focus === 'function') {
+                minusBtn.focus({ preventScroll: true });
+              }
+            } catch (_errFocusStock) {}
+          }
+          return;
+        }
+        if (action === 'prep-stock-freeze') {
+          var frzId = btn.dataset.id || '';
+          if (frzId && typeof State.moveStockToFreezer === 'function') {
+            state = State.moveStockToFreezer(state, frzId, localTodayIso());
+            persist();
+            render();
+            showToast('Movido al congelador');
+          }
+          return;
+        }
+        if (action === 'prep-stock-remove') {
+          var remId = btn.dataset.id || '';
+          if (remId && typeof State.removePrepStockItem === 'function') {
+            state = State.removePrepStockItem(state, remId);
+            persist();
+            render();
+            showToast('Quitado del stock');
+          }
+          return;
+        }
+        if (action === 'prep-copy-labels') {
+          var lblDay = btn.dataset.day || '';
+          var prepRes = computePrep();
+          var lblSession = findPrepSession(prepRes, lblDay);
+          var labels = (lblSession && mods.PrepPlanner && typeof mods.PrepPlanner.taperLabels === 'function')
+            ? mods.PrepPlanner.taperLabels(lblSession, prepRes.weekStart)
+            : [];
+          if (!labels.length) {
+            showToast('No hay etiquetas para ese día');
+            return;
+          }
+          var labelsText = labels.map(function (l) { return l.text; }).join('\n');
+          copyTextToClipboard(
+            labelsText,
+            function () { showToast('Copiadas ' + labels.length + ' etiquetas'); },
+            function () { showToast('No se pudo copiar automáticamente.'); }
+          );
+          return;
+        }
+        if (action === 'prep-session-open') {
+          var openDay = btn.dataset.day || '';
+          if (!openDay) return;
+          releasePrepWakeLock();
+          stopPrepTicker();
+          ui.prepSession = { dayId: openDay, done: {}, timers: {}, fired: {}, wakeLock: false };
+          if (document && document.body && document.body.classList) {
+            document.body.classList.add('overflow-hidden');
+          }
+          render();
+          try {
+            var closeBtn = appContent.querySelector('[data-testid="btn-prep-session-close"]');
+            if (closeBtn && typeof closeBtn.focus === 'function') {
+              closeBtn.focus({ preventScroll: true });
+            }
+          } catch (_eOpenFocus) {}
+          requestPrepWakeLock();
+          return;
+        }
+        if (action === 'prep-session-close') {
+          closePrepSession(true);
+          return;
+        }
+        if (action === 'prep-step-toggle') {
+          var stepId = btn.dataset.step || '';
+          if (ui.prepSession && stepId) {
+            if (!ui.prepSession.done || typeof ui.prepSession.done !== 'object') ui.prepSession.done = {};
+            ui.prepSession.done[stepId] = !ui.prepSession.done[stepId];
+            render();
+            try {
+              var stepBtn = appContent.querySelector('[data-testid="btn-prep-step-' + stepId + '"]');
+              if (stepBtn && typeof stepBtn.focus === 'function') {
+                stepBtn.focus({ preventScroll: true });
+              }
+            } catch (_eStepFocus) {}
+          }
+          return;
+        }
+        if (action === 'prep-timer-start') {
+          var tsStep = btn.dataset.step || '';
+          var tsMin = Number(btn.dataset.min);
+          if (ui.prepSession && tsStep && Number.isFinite(tsMin) && tsMin > 0) {
+            if (!ui.prepSession.timers || typeof ui.prepSession.timers !== 'object') ui.prepSession.timers = {};
+            if (!ui.prepSession.fired || typeof ui.prepSession.fired !== 'object') ui.prepSession.fired = {};
+            ui.prepSession.timers[tsStep] = Date.now() + tsMin * 60000;
+            delete ui.prepSession.fired[tsStep];
+            startPrepTicker();
+            render();
+            try {
+              var stopTimerBtn = appContent.querySelector('[data-action="prep-timer-stop"][data-step="' + escapeSelectorAttr(tsStep) + '"]');
+              if (stopTimerBtn && typeof stopTimerBtn.focus === 'function') {
+                stopTimerBtn.focus({ preventScroll: true });
+              }
+            } catch (_eTimerStartFocus) {}
+          }
+          return;
+        }
+        if (action === 'prep-timer-stop') {
+          var stStep = btn.dataset.step || '';
+          if (ui.prepSession && stStep && ui.prepSession.timers) {
+            delete ui.prepSession.timers[stStep];
+            if (ui.prepSession.fired) delete ui.prepSession.fired[stStep];
+            if (!hasActivePrepTimers()) stopPrepTicker();
+            render();
+            try {
+              var startTimerBtn = appContent.querySelector('[data-testid="btn-prep-timer-' + escapeSelectorAttr(stStep) + '"]');
+              if (startTimerBtn && typeof startTimerBtn.focus === 'function') {
+                startTimerBtn.focus({ preventScroll: true });
+              }
+            } catch (_eTimerStopFocus) {}
+          }
+          return;
+        }
+        if (action === 'prep-session-finish') {
+          var finDay = btn.dataset.day || (ui.prepSession ? ui.prepSession.dayId : '');
+          var finWeek = btn.dataset.week || '';
+          var prepSnapshot = computePrep();
+          if (!finWeek && prepSnapshot && prepSnapshot.weekKey) finWeek = prepSnapshot.weekKey;
+          var finSession = findPrepSession(prepSnapshot, finDay);
+          var addedCount = 0;
+          if (finSession && Array.isArray(finSession.components) && finWeek) {
+            for (var fc = 0; fc < finSession.components.length; fc++) {
+              var comp = finSession.components[fc];
+              if (!comp || comp.done) continue;
+              if (typeof State.togglePrepDone === 'function') {
+                state = State.togglePrepDone(state, finWeek, finDay, comp.id);
+              }
+              addPrepComponentToStock(finWeek, finDay, comp);
+              addedCount++;
+            }
+          }
+          releasePrepWakeLock();
+          stopPrepTicker();
+          ui.prepSession = null;
+          if (document && document.body && document.body.classList) {
+            document.body.classList.remove('overflow-hidden');
+          }
+          persist();
+          render();
+          if (finDay && appContent) {
+            try {
+              var reopenBtn = appContent.querySelector('[data-testid="btn-prep-session-open-' + finDay + '"]');
+              if (reopenBtn && typeof reopenBtn.focus === 'function') {
+                reopenBtn.focus({ preventScroll: true });
+              }
+            } catch (_eFinFocus) {}
+          }
+          showToast(addedCount > 0 ? ('Sesión guardada: ' + addedCount + ' preparaciones al stock') : 'Sesión cerrada');
           return;
         }
         if (action === 'prep-cookday') {
