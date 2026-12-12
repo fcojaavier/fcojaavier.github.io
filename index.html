@@ -305,8 +305,8 @@
   <!-- =====================================================================
        BARRA SUPERIOR DE RESUMEN RÁPIDO (KPIs DINÁMICOS)
        ===================================================================== -->
-  <section class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+  <section id="kpi-summary" data-testid="kpi-summary" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5">
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
       <!-- KPI 1: Media diaria -->
       <div class="bg-white rounded-2xl border border-[#E2E8F0] p-3.5 sm:p-4 shadow-xs flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
@@ -336,7 +336,7 @@
       </div>
 
       <!-- KPI 3: Días completados dinámicos -->
-      <div class="bg-white rounded-2xl border border-[#E2E8F0] p-3.5 sm:p-4 shadow-xs flex items-center gap-3">
+      <div class="bg-white rounded-2xl border border-[#E2E8F0] p-3.5 sm:p-4 shadow-xs flex items-center gap-3 col-span-2 sm:col-span-1">
         <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -347,22 +347,6 @@
           <p id="kpi-days-text" class="text-base sm:text-lg font-extrabold text-slate-900 leading-tight">0 / 7 <span class="text-xs font-semibold text-slate-500">días</span></p>
           <div class="w-full h-1.5 bg-slate-100 rounded-full mt-1.5 overflow-hidden">
             <div id="kpi-days-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width: 0%"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- KPI 4: Progreso compra dinámico -->
-      <div class="bg-white rounded-2xl border border-[#E2E8F0] p-3.5 sm:p-4 shadow-xs flex items-center gap-3 cursor-pointer hover:border-indigo-300 transition-colors" id="kpi-mercadona-card">
-        <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Compra Mercadona</p>
-          <p id="kpi-shop-text" class="text-base sm:text-lg font-extrabold text-slate-900 leading-tight">—</p>
-          <div class="w-full h-1.5 bg-slate-100 rounded-full mt-1.5 overflow-hidden">
-            <div id="kpi-shop-bar" class="h-full bg-sky-500 rounded-full transition-all duration-300" style="width: 0%"></div>
           </div>
         </div>
       </div>
@@ -26209,7 +26193,7 @@
         var inner;
         if (photoUrl) {
           inner = (
-            '<img data-testid="journal-calendar-photo" src="' + esc(photoUrl) + '" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover" />' +
+            '<img data-testid="journal-calendar-photo" src="' + esc(photoUrl) + '" alt="" loading="lazy" draggable="false" class="absolute inset-0 w-full h-full object-cover pointer-events-none select-none" />' +
             '<span class="absolute top-0.5 left-0.5 sm:top-1 sm:left-1 min-w-[1.25rem] px-1 rounded-md bg-slate-900/60 text-white text-[10px] sm:text-xs font-bold leading-5 text-center">' + esc(dayNum) + '</span>'
           );
         } else {
@@ -26218,9 +26202,13 @@
             : '');
         }
 
-        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (photoUrl ? ' (con entrada y foto)' : ' (con entrada)') : ' (sin entrada)');
+        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (photoUrl ? ' (con entrada y foto). Mantén pulsado para ver la foto en grande' : ' (con entrada)') : ' (sin entrada)');
+        // Días con foto: toque = editar; pulsación larga = ver la foto (ver installHoldListeners).
+        var holdAttrs = photoUrl
+          ? ' data-jr-hold="1" style="-webkit-touch-callout:none;-webkit-user-select:none;user-select:none"'
+          : '';
         cellsHtml += (
-          '<button type="button" data-action="journal-open" data-date="' + esc(cell.date) + '" data-has-entry="' + (cell.hasEntry ? 'true' : 'false') + '" aria-label="' + esc(ariaLabel) + '" class="' + cls + '">' +
+          '<button type="button" data-action="journal-open" data-date="' + esc(cell.date) + '" data-has-entry="' + (cell.hasEntry ? 'true' : 'false') + '"' + holdAttrs + ' aria-label="' + esc(ariaLabel) + '" class="' + cls + '">' +
             inner +
           '</button>'
         );
@@ -26245,6 +26233,7 @@
           '<span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>' +
           '<span>Día con entrada · si tiene foto, se muestra en miniatura</span>' +
         '</p>' +
+        '<p data-testid="journal-calendar-hold-hint" class="text-center text-[11px] sm:text-xs text-slate-400">Toca un día para escribir · mantén pulsado un día con foto para verla en grande</p>' +
       '</div>'
     );
   }
@@ -26266,6 +26255,7 @@
     var viewMonth = journalState.viewMonth || todayIso.slice(0, 7);
     var hasTodayEntry = Boolean(Journal.getEntry(journalState, todayIso));
     var stats = Journal.getStats(journalState, todayIso);
+    if (typeof document !== 'undefined') installHoldListeners(document);
 
     return (
       '<section class="space-y-5 animate-fade-in" aria-label="Diario personal">' +
@@ -26287,6 +26277,174 @@
         renderKpiStrip(stats, esc) +
         renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, resolved.photoUrls) +
       '</section>'
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pulsación larga en el calendario: ver la foto del día en grande.
+  // Un toque normal sigue abriendo el editor (data-action="journal-open").
+  // Al cumplirse HOLD_MS sin mover el dedo, se marca pendingView y se reenvía el clic de la celda:
+  // app.js lo enruta a handleAction('journal-open'), que abre el visor en lugar del editor.
+  // El clic nativo que llega al soltar (ya sobre el visor) y el menú contextual se anulan.
+  // ---------------------------------------------------------------------------
+  var HOLD_MS = 450;
+  var HOLD_MOVE_PX = 10;
+  var PENDING_VIEW_MS = 1000;
+  var SUPPRESS_AFTER_UP_MS = 700;
+  var holdDocs = [];
+  var hold = null;
+  var pendingView = null;
+  var suppressClicksUntil = 0;
+  var syntheticClick = false;
+
+  function nowMs() {
+    return Date.now();
+  }
+
+  // Marca que el próximo 'journal-open' de esa fecha debe abrir el visor (también lo usan los tests).
+  function requestPhotoView(dateStr) {
+    pendingView = { date: String(dateStr || ''), at: nowMs() };
+  }
+
+  function takePendingView(dateStr) {
+    var pv = pendingView;
+    pendingView = null;
+    return Boolean(pv && pv.date === dateStr && nowMs() - pv.at <= PENDING_VIEW_MS);
+  }
+
+  function cancelHold() {
+    if (hold && hold.timer) clearTimeout(hold.timer);
+    hold = null;
+  }
+
+  function fireHold() {
+    if (!hold || hold.fired) return;
+    hold.fired = true;
+    hold.timer = null;
+    var cell = hold.el;
+    // Mientras el dedo siga apoyado, ningún clic pasa; al soltar se abre una ventana corta.
+    suppressClicksUntil = Infinity;
+    requestPhotoView(cell.getAttribute('data-date'));
+    syntheticClick = true;
+    try { cell.click(); } finally { syntheticClick = false; }
+    try {
+      var nav = cell.ownerDocument && cell.ownerDocument.defaultView && cell.ownerDocument.defaultView.navigator;
+      if (nav && typeof nav.vibrate === 'function') nav.vibrate(12);
+    } catch (_eVib) { /* sin vibración disponible */ }
+  }
+
+  function onHoldPointerDown(e) {
+    var t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    var cell = t.closest('[data-jr-hold]');
+    if (!cell) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelHold();
+    hold = { el: cell, x: e.clientX, y: e.clientY, pointerId: e.pointerId, fired: false, timer: setTimeout(fireHold, HOLD_MS) };
+  }
+
+  function onHoldPointerMove(e) {
+    if (!hold || hold.fired || e.pointerId !== hold.pointerId) return;
+    var dx = e.clientX - hold.x;
+    var dy = e.clientY - hold.y;
+    if (dx * dx + dy * dy > HOLD_MOVE_PX * HOLD_MOVE_PX) cancelHold();
+  }
+
+  function onHoldPointerEnd(e) {
+    if (!hold || e.pointerId !== hold.pointerId) return;
+    if (hold.fired) suppressClicksUntil = nowMs() + SUPPRESS_AFTER_UP_MS;
+    cancelHold();
+  }
+
+  function onHoldClickCapture(e) {
+    if (syntheticClick) return;
+    if (suppressClicksUntil && nowMs() < suppressClicksUntil) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (suppressClicksUntil !== Infinity) suppressClicksUntil = 0;
+    }
+  }
+
+  function onHoldContextMenu(e) {
+    var t = e.target;
+    var cell = (t && typeof t.closest === 'function') ? t.closest('[data-jr-hold]') : null;
+    if (hold && hold.fired) {
+      // Menú nativo de la pulsación larga (Android/iOS) que llega con el visor ya abierto.
+      e.preventDefault();
+      return;
+    }
+    if (!cell) return;
+    // Clic derecho en escritorio o menú de pulsación larga antes del temporizador: ver la foto.
+    e.preventDefault();
+    cancelHold();
+    hold = { el: cell, x: 0, y: 0, pointerId: null, fired: false, timer: null };
+    fireHold();
+    suppressClicksUntil = nowMs() + SUPPRESS_AFTER_UP_MS;
+    hold = null;
+  }
+
+  function installHoldListeners(doc) {
+    if (!doc || typeof doc.addEventListener !== 'function' || holdDocs.indexOf(doc) !== -1) return;
+    holdDocs.push(doc);
+    doc.addEventListener('pointerdown', onHoldPointerDown, true);
+    doc.addEventListener('pointermove', onHoldPointerMove, true);
+    doc.addEventListener('pointerup', onHoldPointerEnd, true);
+    doc.addEventListener('pointercancel', onHoldPointerEnd, true);
+    doc.addEventListener('click', onHoldClickCapture, true);
+    doc.addEventListener('contextmenu', onHoldContextMenu, true);
+  }
+
+  function openPhotoViewer(ctx, Journal, dateStr) {
+    var jui = ensureJournalUi(ctx);
+    var state = (typeof ctx.getState === 'function' ? ctx.getState() : null) || {};
+    var entry = Journal.getEntry(Journal.sanitizeJournalState(state.journal), dateStr);
+    if (!entry || !entry.cover) {
+      openModalForDate(ctx, Journal, dateStr);
+      return;
+    }
+    jui.confirmDeleteDate = null;
+    jui.modal = {
+      open: true,
+      kind: 'viewer',
+      date: entry.date,
+      title: entry.title || '',
+      rating: normalizeRating(entry.rating),
+      cover: Object.assign({}, entry.cover)
+    };
+    if (typeof ctx.renderModals === 'function') ctx.renderModals();
+  }
+
+  function renderPhotoViewer(modalState, esc, photoUrls) {
+    var cover = modalState.cover || {};
+    var url = resolveFirstSafeImageUrl([
+      cover.id && typeof photoUrls[cover.id] === 'string' ? photoUrls[cover.id] : '',
+      typeof cover.dataUrl === 'string' ? cover.dataUrl : '',
+      typeof cover.thumbDataUrl === 'string' ? cover.thumbDataUrl : ''
+    ]);
+    var dateLabel = formatLongDateES(modalState.date);
+    var rating = normalizeRating(modalState.rating);
+    var title = modalState.title ? String(modalState.title) : 'Sin título';
+    var imgHtml = url
+      ? '<img data-testid="journal-viewer-image" src="' + esc(url) + '" alt="' + esc('Foto del ' + dateLabel) + '" class="block max-w-full max-h-[78vh] w-auto h-auto mx-auto rounded-xl object-contain shadow-2xl" />'
+      : '<p class="py-16 px-6 text-center text-sm font-semibold text-white/80">Imagen no disponible</p>';
+    return (
+      '<div data-testid="journal-photo-viewer" role="dialog" aria-modal="true" aria-labelledby="journal-viewer-title" data-modal-backdrop="journal-viewer" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/90 backdrop-blur-xs animate-fade-in">' +
+        '<div class="w-full max-w-4xl space-y-3">' +
+          '<div class="flex items-start justify-between gap-3">' +
+            '<div class="min-w-0">' +
+              '<h3 id="journal-viewer-title" class="text-sm sm:text-base font-bold text-white truncate">' + esc(title) + '</h3>' +
+              '<p class="text-xs text-white/70 mt-0.5">' + esc(dateLabel) + (rating === null ? '' : ' · Nota ' + esc(formatRating(rating)) + ' / 10') + '</p>' +
+            '</div>' +
+            '<div class="flex items-center gap-2 shrink-0">' +
+              '<button type="button" data-testid="btn-journal-viewer-edit" data-action="journal-edit" data-date="' + esc(modalState.date) + '" class="px-3 py-1.5 text-xs sm:text-sm font-semibold text-white bg-white/15 hover:bg-white/25 rounded-lg transition-colors">Editar</button>' +
+              '<button type="button" data-testid="btn-journal-viewer-close" data-action="journal-viewer-close" aria-label="Cerrar" class="p-1.5 text-white/80 hover:text-white hover:bg-white/15 rounded-lg transition-colors">' +
+                '<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>' +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          imgHtml +
+        '</div>' +
+      '</div>'
     );
   }
 
@@ -26394,6 +26552,7 @@
     if (!modalState || !modalState.open) return '';
     var resolved = resolveDeps(deps);
     var esc = resolved.Fmt.escapeHtml;
+    if (modalState.kind === 'viewer') return renderPhotoViewer(modalState, esc, resolved.photoUrls || {});
     var Journal = resolved.Journal;
     var photoUrls = resolved.photoUrls;
     var isEditing = Boolean(modalState.originalDate);
@@ -26544,7 +26703,7 @@
   // Controlador.
   // ---------------------------------------------------------------------------
   function activeModal() {
-    return (activeJui && activeJui.modal && activeJui.modal.open) ? activeJui.modal : null;
+    return (activeJui && activeJui.modal && activeJui.modal.open && activeJui.modal.kind !== 'viewer') ? activeJui.modal : null;
   }
 
   function editorDoc(el) {
@@ -26932,8 +27091,17 @@
     }
 
     var jui = ensureJournalUi(ctx);
-    var modalOpen = Boolean(jui.modal && jui.modal.open);
+    var isViewer = Boolean(jui.modal && jui.modal.open && jui.modal.kind === 'viewer');
+    var modalOpen = Boolean(jui.modal && jui.modal.open) && !isViewer;
     var dom = (el && el.ownerDocument) ? el.ownerDocument : null;
+
+    if (action === 'journal-viewer-close') {
+      if (isViewer) {
+        jui.modal = null;
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      }
+      return true;
+    }
 
     if (action === 'journal-new') {
       openModalForDate(ctx, Journal, getTodayIso(ctx, Journal));
@@ -26942,6 +27110,10 @@
 
     if (action === 'journal-open' || action === 'journal-edit') {
       var dateAttr = getAttr(el, 'date', 'data-date');
+      if (action === 'journal-open' && dateAttr && takePendingView(dateAttr)) {
+        openPhotoViewer(ctx, Journal, dateAttr);
+        return true;
+      }
       openModalForDate(ctx, Journal, dateAttr || getTodayIso(ctx, Journal));
       return true;
     }
@@ -27308,7 +27480,8 @@
     handleInput: handleInput,
     handleChange: handleChange,
     serializeEditorDom: serializeEditorDom,
-    docToHtml: docToHtml
+    docToHtml: docToHtml,
+    requestPhotoView: requestPhotoView
   };
 });
 
@@ -34618,6 +34791,12 @@
         }
       }
 
+      // Franja de KPIs: visible solo en la pestaña 'semanal'
+      var kpiSummaryEl = document.getElementById('kpi-summary');
+      if (kpiSummaryEl) {
+        kpiSummaryEl.classList.toggle('hidden', state.activeTab !== 'semanal');
+      }
+
       // KPI 1: Media diaria
       var kpiKcalEl = document.querySelector('[data-testid="kpi-media-kcal"]');
       if (kpiKcalEl) {
@@ -34666,19 +34845,10 @@
         kpiDaysBar.style.width = daysPct + '%';
       }
 
-      // KPI 4 & Nav Badge: Mercadona (dinámico)
+      // Nav Badge: Mercadona (dinámico)
       var homeCount = 0;
       for (var s = 0; s < activeShopItems.length; s++) {
         if (isShopItemHome(state, activeShopItems[s])) homeCount++;
-      }
-      var kpiShopText = document.getElementById('kpi-shop-text');
-      if (kpiShopText) {
-        kpiShopText.innerHTML = homeCount + ' / ' + activeShopItems.length + ' <span class="text-xs font-semibold text-slate-500">en casa</span>';
-      }
-      var kpiShopBar = document.getElementById('kpi-shop-bar');
-      if (kpiShopBar) {
-        var shopPct = activeShopItems.length > 0 ? Math.round((homeCount / activeShopItems.length) * 100) : 0;
-        kpiShopBar.style.width = shopPct + '%';
       }
       var navBadgeShop = document.getElementById('nav-badge-mercadona');
       if (navBadgeShop) {
@@ -36806,15 +36976,6 @@
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
-      });
-    }
-
-    var kpiShopCard = document.getElementById('kpi-mercadona-card');
-    if (kpiShopCard) {
-      kpiShopCard.addEventListener('click', function () {
-        state.activeTab = 'mercadona';
-        persist();
-        render();
       });
     }
 
