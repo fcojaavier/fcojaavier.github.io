@@ -561,6 +561,8 @@
        carbón sobre papel): destaca como único bloque invertido y conserva el contraste AA de cada tema. ---- */
     .ds-needs { --ds-page: #161513; --ds-band: #1E1C19; --ds-band2: #27241F; --ds-sel: #23302F; --ds-rule: #3A362F; --ds-rule-strong: #4A453C; --ds-ink: #ECE6DA; --ds-ink2: #B5AC9C; --ds-ink3: #9E9688; --ds-accent: #739899; --ds-accent-text: #8FB3B4; --ds-accent-strong: #8FB3B4; --ds-accent-soft: #2E3E3E; --ds-on-accent: #161513; --ds-focus: #8FB3B4; --ds-warn: #E2B85C; --ds-warn-soft: rgba(226, 184, 92, 0.14); --ds-crit: #DB7A5E; --ds-crit-soft: rgba(219, 122, 94, 0.14); }
     html.dark .ds-needs { --ds-page: #F2EDE3; --ds-band: #FBF8F2; --ds-band2: #EAE4D8; --ds-sel: #DCE6E5; --ds-rule: #DED6C6; --ds-rule-strong: #C9BFAC; --ds-ink: #1C1A17; --ds-ink2: #5C5448; --ds-ink3: #6B6255; --ds-accent: #4C6B6C; --ds-accent-text: #4C6B6C; --ds-accent-strong: #3D5758; --ds-accent-soft: #DCE6E5; --ds-on-accent: #FBF8F2; --ds-focus: #4C6B6C; --ds-warn: #7A581B; --ds-warn-soft: #F5E6BF; --ds-crit: #93432B; --ds-crit-soft: #F5D7CD; }
+    /* v2.4: texto de chips y nota del calendario del Diario (el nombre accesible va en el aria-label de la celda). */
+    [data-cal-label]::after { content: attr(data-cal-label); }
     .ds-needs { background-color: var(--ds-band); color: var(--ds-ink); border: 1px solid var(--ds-rule-strong); border-radius: 8px; }
     .ds-needs [data-testid="hoy-need"]:hover { background-color: var(--ds-band2); }
     .ds-needs [data-testid="hoy-need"] { border-radius: 3px; padding-inline: 6px; margin-inline: -6px; width: calc(100% + 12px); }
@@ -18368,6 +18370,371 @@
 
 </script>
   <script>
+/* src/core/calendar.js */
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.Calendar = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function () {
+  'use strict';
+
+  /**
+   * Calendario unificado (v2.4): reúne por fecha los eventos de entreno, cocina,
+   * revisiones de progreso, movimientos recurrentes de finanzas y entradas del diario.
+   * Módulo puro y determinista: sin DOM, sin new Date() ni Date.now().
+   */
+
+  const MS_PER_DAY = 86400000;
+  const MAX_RANGE_DAYS = 100;
+  const DEFAULT_UPCOMING_DAYS = 14;
+  const MIN_UPCOMING_DAYS = 1;
+  const MAX_UPCOMING_DAYS = 60;
+
+  const WEEK_DAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+  const SOURCE_ORDER = { entreno: 0, cocina: 1, revision: 2, finanzas: 3, diario: 4 };
+
+  function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function pad2(n) {
+    return n < 10 ? ('0' + n) : String(n);
+  }
+
+  function pad4(n) {
+    const s = String(n);
+    return s.length >= 4 ? s : ('0000'.slice(s.length) + s);
+  }
+
+  function parseIsoUtc(iso) {
+    if (typeof iso !== 'string') return null;
+    const trimmed = iso.trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (!m) return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const ms = Date.UTC(year, month - 1, day);
+    const dt = new Date(ms);
+    if (dt.getUTCFullYear() !== year || (dt.getUTCMonth() + 1) !== month || dt.getUTCDate() !== day) {
+      return null;
+    }
+    return { iso: trimmed, year: year, month: month, day: day, ms: ms };
+  }
+
+  function msToIso(ms) {
+    const dt = new Date(ms);
+    return pad4(dt.getUTCFullYear()) + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+  }
+
+  function addDaysIso(iso, delta) {
+    const parsed = parseIsoUtc(iso);
+    if (!parsed) return null;
+    return msToIso(parsed.ms + Math.trunc(Number(delta) || 0) * MS_PER_DAY);
+  }
+
+  function daysInMonth(year, month) {
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  }
+
+  function weekdayIdFromMs(ms) {
+    const dow = new Date(ms).getUTCDay(); // 0=dom, 1=lun ... 6=sáb
+    return WEEK_DAYS[(dow + 6) % 7];
+  }
+
+  function monthsInRange(fromParsed, toParsed) {
+    const out = [];
+    let y = fromParsed.year;
+    let m = fromParsed.month;
+    const endY = toParsed.year;
+    const endM = toParsed.month;
+    while (y < endY || (y === endY && m <= endM)) {
+      out.push(pad4(y) + '-' + pad2(m));
+      m++;
+      if (m > 12) {
+        m = 1;
+        y++;
+      }
+    }
+    return out;
+  }
+
+  function formatWeightKg(raw) {
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return '';
+    const rounded = Math.round(raw * 10) / 10;
+    const str = Math.abs(rounded - Math.round(rounded)) < 1e-9
+      ? String(Math.round(rounded))
+      : rounded.toFixed(1).replace('.', ',');
+    return str + ' kg';
+  }
+
+  function collectEvents(state, opts) {
+    const st = isPlainObject(state) ? state : {};
+    const o = isPlainObject(opts) ? opts : {};
+
+    const fromParsed = parseIsoUtc(o.fromIso);
+    const toParsedRaw = parseIsoUtc(o.toIso);
+    if (!fromParsed || !toParsedRaw || toParsedRaw.ms < fromParsed.ms) {
+      return {};
+    }
+
+    const maxToMs = fromParsed.ms + (MAX_RANGE_DAYS - 1) * MS_PER_DAY;
+    const effectiveToMs = toParsedRaw.ms > maxToMs ? maxToMs : toParsedRaw.ms;
+    const effectiveToIso = msToIso(effectiveToMs);
+    const effectiveToParsed = parseIsoUtc(effectiveToIso);
+    const fromIso = fromParsed.iso;
+
+    const todayParsed = parseIsoUtc(o.todayIso);
+    const todayIso = todayParsed ? todayParsed.iso : '';
+
+    const buckets = {};
+    let seq = 0;
+    function pushEvent(dateIso, ev) {
+      if (!dateIso || dateIso < fromIso || dateIso > effectiveToIso) return;
+      if (!buckets[dateIso]) buckets[dateIso] = [];
+      buckets[dateIso].push({ idx: seq++, ev: ev });
+    }
+
+    // 1. Entreno y 2. Cocina (por día de la semana dentro del rango)
+    const planById = {};
+    if (Array.isArray(o.plan)) {
+      for (let i = 0; i < o.plan.length; i++) {
+        const d = o.plan[i];
+        if (isPlainObject(d) && typeof d.id === 'string' && d.id) {
+          planById[d.id] = d;
+        }
+      }
+    }
+    const cookSet = new Set();
+    if (Array.isArray(o.cookDayIds)) {
+      for (let i = 0; i < o.cookDayIds.length; i++) {
+        if (typeof o.cookDayIds[i] === 'string' && o.cookDayIds[i]) {
+          cookSet.add(o.cookDayIds[i]);
+        }
+      }
+    }
+    const dayChecks = isPlainObject(st.dayChecks) ? st.dayChecks : null;
+
+    for (let ms = fromParsed.ms; ms <= effectiveToMs; ms += MS_PER_DAY) {
+      const dateIso = msToIso(ms);
+      const dayId = weekdayIdFromMs(ms);
+      const dayPlan = planById[dayId];
+      if (dayPlan && dayPlan.esEntreno === true) {
+        const detail = typeof dayPlan.tipoTexto === 'string' ? dayPlan.tipoTexto.trim() : '';
+        const done = Boolean(dayChecks && isPlainObject(dayChecks[dateIso]) && dayChecks[dateIso].train === true);
+        pushEvent(dateIso, {
+          id: 'train-' + dateIso,
+          source: 'entreno',
+          title: 'Entreno',
+          detail: detail,
+          done: done,
+          tab: 'semanal'
+        });
+      }
+      if (cookSet.has(dayId)) {
+        pushEvent(dateIso, {
+          id: 'cook-' + dateIso,
+          source: 'cocina',
+          title: 'Cocina',
+          detail: '',
+          done: false,
+          tab: 'reglas'
+        });
+      }
+    }
+
+    // 3. Revisiones de progreso y revisión prevista (última + 7 días, mínimo todayIso)
+    if (Array.isArray(st.progressReviews) && st.progressReviews.length > 0) {
+      let latestDate = '';
+      for (let i = 0; i < st.progressReviews.length; i++) {
+        const rev = st.progressReviews[i];
+        if (!isPlainObject(rev)) continue;
+        const parsed = parseIsoUtc(rev.fecha);
+        if (!parsed) continue;
+        const fecha = parsed.iso;
+        if (!latestDate || fecha > latestDate) {
+          latestDate = fecha;
+        }
+        if (fecha >= fromIso && fecha <= effectiveToIso) {
+          const key = (typeof rev.id === 'string' && rev.id.trim()) ? rev.id.trim() : String(i);
+          pushEvent(fecha, {
+            id: 'review-' + key,
+            source: 'revision',
+            title: 'Revisión',
+            detail: formatWeightKg(rev.peso),
+            done: true,
+            tab: 'progreso'
+          });
+        }
+      }
+      if (latestDate) {
+        let due = addDaysIso(latestDate, 7);
+        if (due && todayIso && due < todayIso) {
+          due = todayIso;
+        }
+        if (due) {
+          pushEvent(due, {
+            id: 'review-due',
+            source: 'revision',
+            title: 'Revisión prevista',
+            detail: '',
+            done: false,
+            tab: 'progreso'
+          });
+        }
+      }
+    }
+
+    // 4. Finanzas (plantillas recurrentes proyectadas a cada mes del rango)
+    const Finance = o.Finance || null;
+    if (isPlainObject(st.finance) && Finance && typeof Finance.sanitizeFinanceState === 'function') {
+      try {
+        const fs = Finance.sanitizeFinanceState(st.finance);
+        const txs = isPlainObject(fs) && Array.isArray(fs.transactions) ? fs.transactions : [];
+        const catLabelById = {};
+        if (typeof Finance.getCategories === 'function') {
+          const cats = Finance.getCategories(st.finance) || [];
+          for (let i = 0; i < cats.length; i++) {
+            const c = cats[i];
+            if (isPlainObject(c) && typeof c.id === 'string' && typeof c.label === 'string') {
+              catLabelById[c.id] = c.label.trim();
+            }
+          }
+        }
+        const materialized = new Set();
+        for (let i = 0; i < txs.length; i++) {
+          const tx = txs[i];
+          if (isPlainObject(tx) && tx.recurringFrom && typeof tx.date === 'string' && tx.date.length >= 7) {
+            materialized.add(tx.recurringFrom + '|' + tx.date.slice(0, 7));
+          }
+        }
+        const rangeMonths = monthsInRange(fromParsed, effectiveToParsed);
+        for (let i = 0; i < txs.length; i++) {
+          const tpl = txs[i];
+          if (!isPlainObject(tpl) || tpl.recurring !== true) continue;
+          const tplParsed = parseIsoUtc(tpl.date);
+          if (!tplParsed) continue;
+          const tplMonth = tplParsed.iso.slice(0, 7);
+          const tplDay = tplParsed.day;
+          const note = typeof tpl.note === 'string' ? tpl.note.trim() : '';
+          const catLabel = (tpl.categoryId && catLabelById[tpl.categoryId]) ? catLabelById[tpl.categoryId] : '';
+          const title = note || catLabel || 'Movimiento recurrente';
+          const amountStr = typeof Finance.formatCents === 'function' ? Finance.formatCents(tpl.amountCents) : '';
+          const prefix = tpl.type === 'ingreso' ? '+' : '\u2212';
+          const detail = amountStr ? (prefix + amountStr) : '';
+
+          for (let mIdx = 0; mIdx < rangeMonths.length; mIdx++) {
+            const ym = rangeMonths[mIdx];
+            if (ym < tplMonth) continue;
+            const y = Number(ym.slice(0, 4));
+            const m = Number(ym.slice(5, 7));
+            const day = Math.max(1, Math.min(daysInMonth(y, m), tplDay));
+            const eventDate = ym + '-' + pad2(day);
+            if (eventDate < fromIso || eventDate > effectiveToIso) continue;
+            const done = (ym === tplMonth) || materialized.has(tpl.id + '|' + ym);
+            pushEvent(eventDate, {
+              id: 'rec-' + tpl.id + '-' + ym,
+              source: 'finanzas',
+              title: title,
+              detail: detail,
+              done: done,
+              tab: 'finanzas'
+            });
+          }
+        }
+      } catch (_eFin) {
+        // Ignora errores de la fuente finanzas para mantener la robustez del calendario.
+      }
+    }
+
+    // 5. Diario (entradas dentro del rango)
+    const Journal = o.Journal || null;
+    if (isPlainObject(st.journal) && Journal && typeof Journal.sanitizeJournalState === 'function') {
+      try {
+        const js = Journal.sanitizeJournalState(st.journal);
+        const entries = isPlainObject(js) && isPlainObject(js.entries) ? js.entries : {};
+        const entryDates = Object.keys(entries).sort();
+        for (let i = 0; i < entryDates.length; i++) {
+          const dk = entryDates[i];
+          const parsed = parseIsoUtc(dk);
+          if (!parsed) continue;
+          const dateIso = parsed.iso;
+          if (dateIso < fromIso || dateIso > effectiveToIso) continue;
+          const entry = entries[dk];
+          if (!isPlainObject(entry)) continue;
+          const title = (typeof entry.title === 'string' && entry.title.trim())
+            ? entry.title.trim()
+            : 'Entrada del Diario';
+          pushEvent(dateIso, {
+            id: 'journal-' + dateIso,
+            source: 'diario',
+            title: title,
+            detail: '',
+            done: true,
+            tab: 'diario'
+          });
+        }
+      } catch (_eJournal) {
+        // Ignora errores de la fuente diario.
+      }
+    }
+
+    const out = {};
+    const dates = Object.keys(buckets).sort();
+    for (let i = 0; i < dates.length; i++) {
+      const d = dates[i];
+      const list = buckets[d];
+      list.sort(function (a, b) {
+        const sa = SOURCE_ORDER[a.ev.source];
+        const sb = SOURCE_ORDER[b.ev.source];
+        if (sa !== sb) return sa - sb;
+        return a.idx - b.idx;
+      });
+      out[d] = list.map(function (x) { return x.ev; });
+    }
+    return out;
+  }
+
+  function clampUpcomingDays(raw) {
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') {
+      return DEFAULT_UPCOMING_DAYS;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DEFAULT_UPCOMING_DAYS;
+    const rounded = Math.round(n);
+    if (rounded < MIN_UPCOMING_DAYS) return MIN_UPCOMING_DAYS;
+    if (rounded > MAX_UPCOMING_DAYS) return MAX_UPCOMING_DAYS;
+    return rounded;
+  }
+
+  function listUpcoming(byDate, todayIso, days) {
+    const today = parseIsoUtc(todayIso);
+    if (!today || !isPlainObject(byDate)) return [];
+    const count = clampUpcomingDays(days);
+    const out = [];
+    for (let offset = 1; offset <= count; offset++) {
+      const dateIso = msToIso(today.ms + offset * MS_PER_DAY);
+      if (Object.prototype.hasOwnProperty.call(byDate, dateIso) && Array.isArray(byDate[dateIso]) && byDate[dateIso].length > 0) {
+        out.push({ date: dateIso, events: byDate[dateIso].slice() });
+      }
+    }
+    return out;
+  }
+
+  return {
+    collectEvents: collectEvents,
+    listUpcoming: listUpcoming
+  };
+});
+
+</script>
+  <script>
 /* src/core/progress.js */
 (function (root, factory) {
   'use strict';
@@ -28890,23 +29257,26 @@
   'use strict';
   var fmtMod = null;
   var journalMod = null;
+  var calendarMod = null;
 
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
     try { fmtMod = require('./formatters.js'); } catch (_e1) { fmtMod = null; }
     try { journalMod = require('../core/journal.js'); } catch (_e2) { journalMod = null; }
+    try { calendarMod = require('../core/calendar.js'); } catch (_e3) { calendarMod = null; }
   } else if (root && root.EIPCS) {
     fmtMod = root.EIPCS.Formatters || null;
     journalMod = root.EIPCS.Journal || null;
+    calendarMod = root.EIPCS.Calendar || null;
   }
 
-  var api = factory(fmtMod, journalMod);
+  var api = factory(fmtMod, journalMod, calendarMod);
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
   } else if (root && typeof root === 'object') {
     root.EIPCS = root.EIPCS || {};
     root.EIPCS.RenderJournal = api;
   }
-})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultFmt, DefaultJournal) {
+})(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : this)), function (DefaultFmt, DefaultJournal, DefaultCalendar) {
   'use strict';
 
   var WEEKDAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -28992,7 +29362,13 @@
       Journal: Journal,
       photoUrls: (d.photoUrls && typeof d.photoUrls === 'object') ? d.photoUrls : {},
       journalUi: journalUi,
-      todayIso: typeof d.todayIso === 'string' ? d.todayIso : ''
+      todayIso: typeof d.todayIso === 'string' ? d.todayIso : '',
+      // v2.4: calendario unificado.
+      Calendar: d.Calendar || DefaultCalendar || g.Calendar || null,
+      Prep: d.PrepPlanner || g.PrepPlanner || null,
+      Finance: d.Finance || g.Finance || null,
+      plan: Array.isArray(d.plan) ? d.plan : [],
+      planDeps: { Calculator: d.Calculator, NutritionParser: d.NutritionParser, FoodDB: d.FoodDB }
     };
   }
 
@@ -29514,7 +29890,159 @@
     return Number(m[1]) * 12 + Number(m[2]);
   }
 
-  function renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, photoUrls) {
+  // v2.4: calendario unificado. Color por origen (categorías del sistema); el texto siempre va en tinta.
+  var CAL_SOURCES = [
+    { id: 'entreno', label: 'Entreno', color: 'var(--ds-cat-4)' },
+    { id: 'cocina', label: 'Cocina', color: 'var(--ds-cat-6)' },
+    { id: 'revision', label: 'Revisión', color: 'var(--ds-cat-3)' },
+    { id: 'finanzas', label: 'Recurrente', color: 'var(--ds-cat-5)' },
+    { id: 'diario', label: 'Diario', color: 'var(--ds-accent)' }
+  ];
+  var CAL_DAY_SHORT = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+  var CELL_CHIPS_MAX = 3;
+  // En la celda, lo puntual (revisión, recurrente) va antes que lo semanal (entreno, cocina).
+  var CELL_PRIORITY = { revision: 0, finanzas: 1, entreno: 2, cocina: 3 };
+
+  function calSource(id) {
+    for (var i = 0; i < CAL_SOURCES.length; i++) {
+      if (CAL_SOURCES[i].id === id) return CAL_SOURCES[i];
+    }
+    return CAL_SOURCES[0];
+  }
+
+  function calDot(source, sizeCls) {
+    return '<span class="inline-block ' + (sizeCls || 'w-2 h-2') + ' rounded-full shrink-0" style="background-color:' + calSource(source).color + '" aria-hidden="true"></span>';
+  }
+
+  function addDaysIso(iso, n) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+    if (!m) return '';
+    var dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n));
+    return dt.getUTCFullYear() + '-' + ('0' + (dt.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + dt.getUTCDate()).slice(-2);
+  }
+
+  function shortDateES(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+    if (!m) return '';
+    var wd = (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay() + 6) % 7;
+    return CAL_DAY_SHORT[wd] + ' ' + Number(m[3]) + ' ' + MONTH_NAMES[Number(m[2]) - 1].slice(0, 3);
+  }
+
+  /** Eventos por fecha en [fromIso, toIso]; {} si falta el módulo o algo falla. */
+  function collectCalendarEvents(state, resolved, fromIso, toIso, todayIso) {
+    var Cal = resolved.Calendar;
+    if (!Cal || typeof Cal.collectEvents !== 'function') return {};
+    if (!resolved.cookDayIds) {
+      var ids = [];
+      if (resolved.Prep && typeof resolved.Prep.computeWeekPrep === 'function') {
+        try {
+          var prep = resolved.Prep.computeWeekPrep(resolved.plan, state, resolved.planDeps, { todayIso: todayIso });
+          var sessions = (prep && Array.isArray(prep.sessions)) ? prep.sessions : [];
+          for (var i = 0; i < sessions.length; i++) {
+            if (sessions[i] && sessions[i].dayId && sessions[i].components && sessions[i].components.length) ids.push(sessions[i].dayId);
+          }
+        } catch (_e) { ids = []; }
+      }
+      resolved.cookDayIds = ids;
+    }
+    try {
+      return Cal.collectEvents(state, {
+        fromIso: fromIso, toIso: toIso, todayIso: todayIso, plan: resolved.plan,
+        cookDayIds: resolved.cookDayIds, Finance: resolved.Finance, Journal: resolved.Journal
+      }) || {};
+    } catch (_e2) {
+      return {};
+    }
+  }
+
+  /** Eventos de una celda sin el Diario (el Diario ya tiene su punto o su foto). */
+  function cellEvents(eventsByDate, date) {
+    var list = Array.isArray(eventsByDate[date]) ? eventsByDate[date] : [];
+    return list.filter(function (ev) { return ev && ev.source !== 'diario'; })
+      .map(function (ev, i) { return { ev: ev, i: i }; })
+      .sort(function (a, b) { return ((CELL_PRIORITY[a.ev.source] || 0) - (CELL_PRIORITY[b.ev.source] || 0)) || (a.i - b.i); })
+      .map(function (x) { return x.ev; });
+  }
+
+  function renderCellChips(events, esc) {
+    if (!events.length) return '';
+    var html = '';
+    var shown = Math.min(events.length, CELL_CHIPS_MAX);
+    for (var i = 0; i < shown; i++) {
+      html += '<li data-testid="journal-calendar-event" data-source="' + esc(events[i].source) + '" class="flex items-center gap-1 min-w-0 text-[11px] leading-4 ' + (events[i].done ? 'ds-ink3' : 'ds-ink2') + '">' +
+        calDot(events[i].source) + '<span class="truncate" data-cal-label="' + esc(events[i].title) + '"></span></li>';
+    }
+    if (events.length > shown) {
+      html += '<li class="ds-num text-[11px] leading-4 ds-ink3" data-cal-label="+' + (events.length - shown) + '"></li>';
+    }
+    // El texto de chips y nota se pinta con ::after (data-cal-label): el nombre accesible es el aria-label de la celda,
+    // que ya lo incluye, y así el texto visible no choca con él (WCAG 2.5.3, regla label-content-name-mismatch).
+    return '<ul aria-hidden="true" class="hidden md:flex flex-col gap-0.5 w-full min-w-0 m-0 p-0 list-none">' + html + '</ul>';
+  }
+
+  function renderCellDots(events, extraCls) {
+    if (!events.length) return '';
+    var seen = {};
+    var html = '';
+    for (var i = 0; i < events.length; i++) {
+      if (seen[events[i].source]) continue;
+      seen[events[i].source] = true;
+      html += calDot(events[i].source, 'w-1.5 h-1.5');
+    }
+    return '<span data-testid="journal-calendar-dots" class="flex items-center gap-0.5' + (extraCls || '') + '" aria-hidden="true">' + html + '</span>';
+  }
+
+  function renderAgendaRow(ev, date, esc, showDate) {
+    var isJournal = ev.source === 'diario';
+    var label = calSource(ev.source).label;
+    var meta = [label === ev.title ? '' : label, ev.detail || ''].filter(Boolean).join(' · ');
+    var attrs = isJournal
+      ? ' data-action="journal-open" data-date="' + esc(date) + '"'
+      : ' data-action="go-tab" data-tab="' + esc(ev.tab) + '"';
+    return '<li><button type="button" data-testid="journal-agenda-event" data-source="' + esc(ev.source) + '"' + attrs +
+      ' class="w-full grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 py-2.5 text-left bg-transparent border-0 ds-rule-b cursor-pointer ds-ink hover:bg-[var(--ds-sel)]">' +
+        calDot(ev.source) +
+        '<span class="min-w-0"><span class="block font-semibold truncate' + (ev.done ? ' ds-ink3' : '') + '">' + esc(ev.title) + '</span>' +
+          (meta ? '<span class="block ds-meta truncate">' + esc(meta) + '</span>' : '') + '</span>' +
+        (ev.done && !isJournal ? '<span class="ds-status ds-status-ok">Hecho</span>' : (showDate ? '<span class="ds-num text-xs ds-ink3">' + esc(showDate) + '</span>' : '')) +
+      '</button></li>';
+  }
+
+  function renderAgenda(state, resolved, todayIso, esc) {
+    var Cal = resolved.Calendar;
+    if (!Cal || typeof Cal.collectEvents !== 'function') return '';
+    var byDate = collectCalendarEvents(state, resolved, todayIso, addDaysIso(todayIso, 14), todayIso);
+    var today = Array.isArray(byDate[todayIso]) ? byDate[todayIso] : [];
+    var upcoming = [];
+    try { upcoming = typeof Cal.listUpcoming === 'function' ? (Cal.listUpcoming(byDate, todayIso, 14) || []) : []; } catch (_e) { upcoming = []; }
+
+    var todayHtml = '';
+    for (var i = 0; i < today.length; i++) todayHtml += renderAgendaRow(today[i], todayIso, esc, '');
+    var nextHtml = '';
+    var tomorrow = addDaysIso(todayIso, 1);
+    for (var u = 0; u < upcoming.length; u++) {
+      var day = upcoming[u];
+      var label = day.date === tomorrow ? 'Mañana' : shortDateES(day.date);
+      nextHtml += '<li class="pt-2"><p class="ds-label m-0">' + esc(label) + '</p><ul class="m-0 p-0 list-none">';
+      for (var e = 0; e < day.events.length; e++) nextHtml += renderAgendaRow(day.events[e], day.date, esc, '');
+      nextHtml += '</ul></li>';
+    }
+    return (
+      '<section data-testid="journal-agenda" aria-label="Agenda" class="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">' +
+        '<div data-testid="journal-agenda-today" class="ds-band p-4 sm:p-5 min-w-0">' +
+          '<h3 class="ds-label m-0">Hoy · ' + esc(shortDateES(todayIso)) + '</h3>' +
+          (todayHtml ? '<ul class="m-0 mt-1 p-0 list-none">' + todayHtml + '</ul>' : '<p class="ds-meta m-0 mt-3">Nada en el calendario hoy.</p>') +
+        '</div>' +
+        '<div data-testid="journal-agenda-next" class="ds-band p-4 sm:p-5 min-w-0">' +
+          '<h3 class="ds-label m-0">Próximos 14 días</h3>' +
+          (nextHtml ? '<ul class="m-0 p-0 list-none">' + nextHtml + '</ul>' : '<p class="ds-meta m-0 mt-3">Sin eventos en las próximas dos semanas.</p>') +
+        '</div>' +
+      '</section>'
+    );
+  }
+
+  function renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, photoUrls, eventsByDate) {
+    eventsByDate = eventsByDate || {};
     var weeks = Journal.getMonthGrid(viewMonth, journalState);
     var monthLabel = formatMonthLabelES(viewMonth);
 
@@ -29533,6 +30061,7 @@
         var photoUrl = cell.hasEntry ? resolveCoverThumb(cell.cover, photoUrls) : '';
         var cellRating = typeof cell.rating === 'number' ? cell.rating : null;
         var ratingTier = cellRating !== null ? getRatingTier(cellRating) : null;
+        var evs = cellEvents(eventsByDate, cell.date);
 
         var cls = 'relative aspect-square min-h-[44px] md:aspect-auto md:min-h-[96px] overflow-hidden !rounded-sm border-r border-b border-[var(--ds-rule)] p-1.5 sm:p-2 text-left transition-colors cursor-pointer ';
         if (photoUrl) {
@@ -29549,8 +30078,9 @@
             '<img data-testid="journal-calendar-photo" src="' + esc(photoUrl) + '" alt="" loading="lazy" draggable="false" class="absolute inset-0 w-full h-full object-cover pointer-events-none select-none" />' +
             '<span class="absolute top-1 left-1 z-10 min-w-[1.35rem] px-1 py-0.5 rounded-sm ds-num text-[11px] sm:text-xs font-bold leading-4 text-center" style="background-color:rgba(22,21,19,.72);color:rgb(236,230,218)">' + esc(dayNum) + '</span>' +
             (cellRating !== null
-              ? '<span data-testid="journal-calendar-rating" class="absolute bottom-1 right-1 z-10 px-1 py-0.5 rounded-sm ds-band ds-num text-[10px] sm:text-xs font-bold leading-4 ' + ratingTier.textClass + '">' + esc(formatRating(cellRating)) + '</span>'
-              : '')
+              ? '<span data-testid="journal-calendar-rating" aria-hidden="true" class="absolute bottom-1 right-1 z-10 px-1 py-0.5 rounded-sm ds-band ds-num text-[10px] sm:text-xs font-bold leading-4 ' + ratingTier.textClass + '" data-cal-label="' + esc(formatRating(cellRating)) + '"></span>'
+              : '') +
+            (evs.length ? '<span class="absolute bottom-1 left-1 z-10 px-1 py-1 rounded-sm" style="background-color:rgba(22,21,19,.72)">' + renderCellDots(evs) + '</span>' : '')
           );
         } else {
           inner = (
@@ -29560,13 +30090,21 @@
                 ? '<span data-testid="journal-calendar-dot" class="w-2 h-2 rounded-full shrink-0 mt-0.5" style="background-color:var(--ds-accent)" aria-hidden="true"></span>'
                 : '') +
             '</div>' +
-            (cellRating !== null
-              ? '<span data-testid="journal-calendar-rating" class="self-end ds-num text-[11px] sm:text-xs font-bold leading-none ' + ratingTier.textClass + '">' + esc(formatRating(cellRating)) + '</span>'
+            renderCellChips(evs, esc) +
+            ((evs.length || cellRating !== null)
+              ? '<div class="flex items-end justify-between gap-1 w-full">' +
+                  renderCellDots(evs, ' md:hidden') +
+                  (cellRating !== null
+                    ? '<span data-testid="journal-calendar-rating" aria-hidden="true" class="ml-auto ds-num text-[11px] sm:text-xs font-bold leading-none ' + ratingTier.textClass + '" data-cal-label="' + esc(formatRating(cellRating)) + '"></span>'
+                    : '') +
+                '</div>'
               : '')
           );
         }
 
-        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (photoUrl ? ' (con entrada y foto). Mantén pulsado para ver la foto en grande' : ' (con entrada)') : ' (sin entrada)');
+        var ariaLabel = formatLongDateES(cell.date) + (cell.hasEntry ? (photoUrl ? ' (con entrada y foto). Mantén pulsado para ver la foto en grande' : ' (con entrada)') : ' (sin entrada)') +
+          (cellRating !== null ? '. Nota ' + formatRating(cellRating) : '') +
+          (evs.length ? '. ' + evs.map(function (ev) { return ev.title; }).join(', ') : '');
         // Días con foto: toque = editar; pulsación larga = ver la foto (ver installHoldListeners).
         var cellStyles = [];
         if (photoUrl) {
@@ -29602,10 +30140,11 @@
             cellsHtml +
           '</div>' +
         '</div>' +
-        '<p class="ds-meta flex items-center justify-center gap-1.5 m-0">' +
-          '<span class="w-2 h-2 rounded-full shrink-0" style="background-color:var(--ds-accent)" aria-hidden="true"></span>' +
-          '<span>Día con entrada · si tiene foto, se muestra en miniatura</span>' +
-        '</p>' +
+        '<ul data-testid="journal-calendar-legend" class="ds-meta flex flex-wrap items-center justify-center gap-x-4 gap-y-1 m-0 p-0 list-none">' +
+          CAL_SOURCES.map(function (s) {
+            return '<li class="flex items-center gap-1.5">' + calDot(s.id) + '<span>' + esc(s.id === 'diario' ? 'Diario (con foto, en miniatura)' : s.label) + '</span></li>';
+          }).join('') +
+        '</ul>' +
         '<p data-testid="journal-calendar-hold-hint" class="ds-meta text-center m-0">Toca un día para escribir · mantén pulsado un día con foto para verla en grande</p>' +
       '</section>'
     );
@@ -29629,6 +30168,11 @@
     var hasTodayEntry = Boolean(Journal.getEntry(journalState, todayIso));
     var stats = Journal.getStats(journalState, todayIso);
     if (typeof document !== 'undefined') installHoldListeners(document);
+    var gridWeeks = Journal.getMonthGrid(viewMonth, journalState);
+    var lastWeek = gridWeeks.length ? gridWeeks[gridWeeks.length - 1] : [];
+    var gridEvents = gridWeeks.length
+      ? collectCalendarEvents(st, resolved, gridWeeks[0][0].date, lastWeek[lastWeek.length - 1].date, todayIso)
+      : {};
 
     return (
       '<section class="space-y-4 animate-fade-in" aria-label="Diario personal">' +
@@ -29646,7 +30190,8 @@
           '</div>' +
         '</header>' +
         renderKpiStrip(stats, esc) +
-        renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, resolved.photoUrls) +
+        renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, resolved.photoUrls, gridEvents) +
+        renderAgenda(st, resolved, todayIso, esc) +
       '</section>'
     );
   }
