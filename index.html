@@ -557,6 +557,21 @@
     }
     /* ---- /v2.2 (T-026) ---- */
 
+    /* ---- v2.2: con el morph el DOM persiste entre pintados, así que los cambios de estado se animan ---- */
+    /* data-remount: los gráficos con listeners propios se rehacen enteros. */
+    .ds-meter > span,
+    #app-content .h-full[style*="width"] { transition: width 300ms var(--ds-ease-out), background-color 200ms var(--ds-ease-out); }
+    :is(#app-content .ds-band, #app-content .ds-next, #app-content .ds-band2, #app-content [class*="ds-ink"],
+        #app-content .ds-status, #app-content [aria-pressed] > span[aria-hidden="true"]):not(.ds-btn):not(.ds-expand-card):not([data-magnetic]) {
+      transition: background-color 200ms var(--ds-ease-out), border-color 200ms var(--ds-ease-out), color 200ms var(--ds-ease-out);
+    }
+    input[type="checkbox"]:checked, input[type="radio"]:checked { animation: ds-check-pop 200ms var(--ds-ease-out); }
+    @keyframes ds-check-pop { from { transform: scale(0.8); } to { transform: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .ds-meter > span, #app-content .h-full[style*="width"] { transition: none; }
+      input[type="checkbox"]:checked, input[type="radio"]:checked { animation: none; }
+    }
+
     /* ---- v2.2 (A11): intercambiar comidas entre días en la cuadrícula ---- */
     .ds-dnd-handle { touch-action: none; cursor: grab; }
     .ds-dnd-handle[aria-pressed="true"] { color: var(--ds-accent); border-color: var(--ds-accent); }
@@ -24264,6 +24279,121 @@
     return true;
   }
 
+  // ---- morph: actualiza el DOM en sitio en vez de rehacerlo con innerHTML ----
+  // Los nodos que siguen existiendo conservan foco, scroll, imagen decodificada y estado de
+  // transición, así que las transiciones CSS de clase o estilo se ven en vez de saltar.
+  var MORPH_ENTER_MAX = 30; // con más nodos nuevos (cambio de lista entera) no se anima la entrada
+
+  function morphKey(node) {
+    if (!node || node.nodeType !== 1) return '';
+    return node.getAttribute('id') || node.getAttribute('data-flip-key') ||
+      node.getAttribute('data-dnd-slot') || node.getAttribute('data-morph-key') || '';
+  }
+
+  function morphCanPatch(a, b) {
+    if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
+    if (a.nodeType !== 1) return true;
+    return morphKey(a) === morphKey(b) && !b.hasAttribute('data-remount');
+  }
+
+  function morphAttrs(oldEl, newEl) {
+    var na = newEl.attributes;
+    var i;
+    for (i = 0; i < na.length; i++) {
+      if (oldEl.getAttribute(na[i].name) !== na[i].value) oldEl.setAttribute(na[i].name, na[i].value);
+    }
+    var oa = oldEl.attributes;
+    for (i = oa.length - 1; i >= 0; i--) {
+      if (!newEl.hasAttribute(oa[i].name)) oldEl.removeAttribute(oa[i].name);
+    }
+  }
+
+  function morphNode(oldNode, newNode, ctx) {
+    if (oldNode.nodeType !== 1) {
+      if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+      return;
+    }
+    morphAttrs(oldNode, newNode);
+    var tag = oldNode.nodeName;
+    var focused = oldNode === ctx.active;
+    if (tag === 'INPUT') {
+      // Las propiedades (no los atributos) son lo que se ve; el campo con foco conserva lo tecleado.
+      if (oldNode.type === 'checkbox' || oldNode.type === 'radio') {
+        oldNode.checked = newNode.hasAttribute('checked');
+      } else if (oldNode.type !== 'file' && !focused) {
+        var v = newNode.getAttribute('value') || '';
+        if (oldNode.value !== v) oldNode.value = v;
+      }
+      return;
+    }
+    if (tag === 'TEXTAREA') {
+      if (!focused && oldNode.value !== newNode.value) oldNode.value = newNode.value;
+      return;
+    }
+    if (focused && oldNode.isContentEditable) return;
+    morphChildren(oldNode, newNode, ctx);
+    if (tag === 'SELECT') {
+      var sel = 0;
+      for (var o = 0; o < oldNode.options.length; o++) {
+        if (oldNode.options[o].hasAttribute('selected')) { sel = o; break; }
+      }
+      if (oldNode.selectedIndex !== sel) oldNode.selectedIndex = sel;
+    }
+  }
+
+  function morphChildren(oldParent, newParent, ctx) {
+    var oldChild = oldParent.firstChild;
+    var newChild = newParent.firstChild;
+    while (newChild) {
+      var nextNew = newChild.nextSibling;
+      if (oldChild && morphCanPatch(oldChild, newChild)) {
+        morphNode(oldChild, newChild, ctx);
+        oldChild = oldChild.nextSibling;
+      } else {
+        var match = null;
+        if (morphKey(newChild)) {
+          for (var s = oldChild ? oldChild.nextSibling : null; s; s = s.nextSibling) {
+            if (morphCanPatch(s, newChild)) { match = s; break; }
+          }
+        }
+        if (match) {
+          oldParent.insertBefore(match, oldChild);
+          morphNode(match, newChild, ctx);
+        } else {
+          oldParent.insertBefore(newChild, oldChild);
+          if (newChild.nodeType === 1) ctx.inserted.push(newChild);
+        }
+      }
+      newChild = nextNew;
+    }
+    while (oldChild) {
+      var nextOld = oldChild.nextSibling;
+      oldParent.removeChild(oldChild);
+      oldChild = nextOld;
+    }
+  }
+
+  function morph(container, html, opts) {
+    var doc = container.ownerDocument || root.document;
+    var tpl = doc.createElement('template');
+    tpl.innerHTML = html;
+    var ctx = { active: doc.activeElement, inserted: [] };
+    morphChildren(container, tpl.content, ctx);
+    var o = opts || {};
+    if (!o.animate || ctx.inserted.length > MORPH_ENTER_MAX) return ctx.inserted.length;
+    var reduced = prefersReduced(doc.defaultView || root);
+    for (var i = 0; i < ctx.inserted.length; i++) {
+      var el = ctx.inserted[i];
+      if (typeof el.animate !== 'function' || el.hasAttribute('data-morph')) continue; // los iconos con data-morph ya tienen su animación
+      var isIcon = el.nodeName === 'svg' || el.nodeName === 'SVG';
+      var from = reduced ? { opacity: 0 }
+        : (isIcon ? { opacity: 0, transform: 'scale(0.6)' } : { opacity: 0, transform: 'translateY(-4px)' });
+      var to = reduced ? { opacity: 1 } : { opacity: 1, transform: 'none' };
+      el.animate([from, to], { duration: 180, easing: EASE_OUT });
+    }
+    return ctx.inserted.length;
+  }
+
   return {
     EASE_OUT: EASE_OUT,
     EASE_IN_OUT: EASE_IN_OUT,
@@ -24272,7 +24402,8 @@
     snapshot: snapshot,
     flip: flip,
     tweenNumber: tweenNumber,
-    installPointerEffects: installPointerEffects
+    installPointerEffects: installPointerEffects,
+    morph: morph
   };
 });
 
@@ -25823,7 +25954,7 @@
                 '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px] inline-block" style="background-color:var(--ds-fat)" aria-hidden="true"></span>Grasas</span>') +
           '</div>' +
 
-          '<div id="chart-container" class="relative w-full overflow-x-auto" tabindex="0" role="region" aria-label="Gráfico de macros por día (desplazable)">' +
+          '<div id="chart-container" data-remount class="relative w-full overflow-x-auto" tabindex="0" role="region" aria-label="Gráfico de macros por día (desplazable)">' +
             (isKcalChart ? renderKcalSvgChart(days, target, ctx) : renderMacrosSvgChart(days, ctx)) +
             '<div id="chart-tooltip" class="hidden pointer-events-none absolute z-20 ds-band2 border border-[var(--ds-rule-strong)] ds-ink text-xs rounded-[8px] px-3 py-2.5 max-w-[240px]"></div>' +
           '</div>' +
@@ -27843,7 +27974,7 @@
       }
 
       chartBodyHtml = (
-        '<div id="weight-chart-container" class="relative w-full overflow-x-auto">' +
+        '<div id="weight-chart-container" data-remount class="relative w-full overflow-x-auto">' +
           '<svg data-testid="svg-weight-chart" viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[520px] h-auto select-none" role="img" aria-label="' + esc('Gráfico de evolución de ' + metricMeta.label) + '">' +
             '<defs>' +
               '<linearGradient id="progress-area-grad" x1="0" y1="0" x2="0" y2="1">' +
@@ -37945,6 +38076,7 @@
     var dndPicked = null; // { slot: 'dayId|mealKey', group } elegido con un clic, a la espera de la otra comida
     var dndDrag = null;   // arrastre con puntero en curso
     var dndSuppressUntil = 0; // el clic que sigue a soltar un arrastre no cuenta como «elegir»
+    var dndEscapedPointer = null; // arrastre cancelado con Escape: su pointerup tampoco debe «elegir»
 
     function swapMeals(slotA, slotB) {
       var a = slotA.split('|');
@@ -38063,6 +38195,11 @@
 
     function dndPointerUp(e) {
       var d = dndDrag;
+      if (!d && e.pointerId === dndEscapedPointer) {
+        dndEscapedPointer = null;
+        dndSuppressUntil = Date.now() + 400; // el asa sobrevive al repintado y recibiría el clic de soltar
+        return;
+      }
       if (!d || e.pointerId !== d.pointerId) return;
       if (!d.started) { dndDrag = null; return; } // sin movimiento: es un clic, lo atiende handleDndPick
       var from = d.row.getAttribute('data-dnd-slot');
@@ -38077,6 +38214,7 @@
       var d = dndDrag;
       if (!d || (e && e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
       var started = d.started;
+      if (!e) dndEscapedPointer = d.pointerId; // Escape: el dedo o el botón siguen pulsados
       dndCleanup();
       if (started) { dndPicked = null; render(); }
     }
@@ -38416,7 +38554,9 @@
           }
         }
       }
-      modalRoot.innerHTML = html;
+      // Mismo modal que ya está abierto: se actualiza en sitio (las transiciones y la foto no parpadean).
+      var keyMatch = /data-testid="([^"]+)"/.exec(html.slice(0, 400));
+      paint(modalRoot, html, Boolean(keyMatch && modalRoot._eipcsView === keyMatch[1] && modalRoot.firstElementChild));
       var modalKey = modalRoot.firstElementChild ? (modalRoot.firstElementChild.getAttribute('data-testid') || 'modal') : '';
       animateSlides(modalRoot, modalKey !== '' && modalRoot._eipcsView === modalKey);
       fadeOnlyOnEnter(modalRoot, modalKey);
@@ -38430,6 +38570,40 @@
           }
         }
       }
+    }
+
+    // v2.2: misma vista -> morph (el DOM persiste y las transiciones CSS se ven); vista nueva -> innerHTML.
+    function paint(el, html, sameView) {
+      if (sameView && Motion && typeof Motion.morph === 'function') {
+        Motion.morph(el, html, { animate: true });
+      } else {
+        el.innerHTML = html;
+      }
+    }
+
+    // Decodifica la foto antes de mostrarla: el visor cambia de imagen sin un fotograma en blanco.
+    function preloadThen(url, done) {
+      var called = false;
+      function once() { if (!called) { called = true; done(); } }
+      if (!url || typeof Image !== 'function') { once(); return; }
+      var img = new Image();
+      img.src = url;
+      setTimeout(once, 400); // nunca bloquea la navegación más de 400 ms
+      if (typeof img.decode === 'function') img.decode().then(once, once);
+      else { img.onload = once; img.onerror = once; }
+    }
+
+    function lightboxGo(delta) {
+      var photos = Array.isArray(ui.photoLightbox.photos) ? ui.photoLightbox.photos : [];
+      if (photos.length < 2) return;
+      var target = (ui.photoLightbox.index + delta + photos.length) % photos.length;
+      var p = photos[target] || {};
+      preloadThen((p.id && photoUrls[p.id]) || p.url || '', function () {
+        if (!ui.photoLightbox.open) return;
+        ui.photoLightbox.index = target;
+        renderModals();
+        ensureLightboxFullResPhoto();
+      });
     }
 
     function renderAuthAndAccountOverlays() {
@@ -38825,7 +38999,7 @@
       var flipBefore = (Motion && sameView) ? Motion.snapshot(container, 'data-flip-key') : null;
 
       if (state.activeTab === 'semanal' && typeof RenderSemanal.renderTabSemanal === 'function') {
-        container.innerHTML = RenderSemanal.renderTabSemanal(state, weekMetrics, deps);
+        paint(container, RenderSemanal.renderTabSemanal(state, weekMetrics, deps), sameView);
       } else if (state.activeTab === 'catalogo' && typeof RenderCatalogo.renderTabCatalogo === 'function') {
         var foodsSectionHtml = '';
         var foodFeature = FEATURE_MODULES[2];
@@ -38834,27 +39008,27 @@
           foodsSectionHtml = '<div class="mb-5">' + foodMod.renderFoodsSection(state, deps) + '</div>';
         }
         // "Mis alimentos" goes first: adding foods to the database must not hide below 75+ dish cards.
-        container.innerHTML = foodsSectionHtml + RenderCatalogo.renderTabCatalogo(state, weekMetrics, deps);
+        paint(container, foodsSectionHtml + RenderCatalogo.renderTabCatalogo(state, weekMetrics, deps), sameView);
       } else if (state.activeTab === 'macros' && typeof RenderMacros.renderTabMacros === 'function') {
-        container.innerHTML = RenderMacros.renderTabMacros(state, weekMetrics, deps);
+        paint(container, RenderMacros.renderTabMacros(state, weekMetrics, deps), sameView);
         if (typeof RenderMacros.bindChartTooltips === 'function') {
           RenderMacros.bindChartTooltips(container, weekMetrics, state);
         }
       } else if (state.activeTab === 'mercadona' && typeof RenderMercadona.renderTabMercadona === 'function') {
-        container.innerHTML = RenderMercadona.renderTabMercadona(state, deps);
+        paint(container, RenderMercadona.renderTabMercadona(state, deps), sameView);
       } else if (state.activeTab === 'reglas' && typeof RenderReglas.renderTabReglas === 'function') {
-        container.innerHTML = RenderReglas.renderTabReglas(state, deps);
+        paint(container, RenderReglas.renderTabReglas(state, deps), sameView);
       } else if (state.activeTab === 'progreso' && typeof RenderProgreso.renderTabProgreso === 'function') {
-        container.innerHTML = RenderProgreso.renderTabProgreso(state, deps);
+        paint(container, RenderProgreso.renderTabProgreso(state, deps), sameView);
         if (typeof RenderProgreso.bindProgressChartTooltips === 'function') {
           RenderProgreso.bindProgressChartTooltips(container, state, deps);
         }
       } else if (findFeatureByTab(state.activeTab)) {
         var tabFeature = findFeatureByTab(state.activeTab);
         var tabMod = getFeatureRenderer(tabFeature);
-        container.innerHTML = (tabMod && typeof tabMod[tabFeature.tabFn] === 'function')
+        paint(container, (tabMod && typeof tabMod[tabFeature.tabFn] === 'function')
           ? tabMod[tabFeature.tabFn](state, deps)
-          : '<section class="p-6 text-sm text-slate-500">Módulo no disponible.</section>';
+          : '<section class="p-6 text-sm text-slate-500">Módulo no disponible.</section>', sameView);
         if (tabMod && typeof tabMod.afterRender === 'function') {
           tabMod.afterRender(container, state, deps);
         }
@@ -41648,21 +41822,11 @@
           return;
         }
         if (action === 'lightbox-prev') {
-          var prevTotal = Array.isArray(ui.photoLightbox.photos) ? ui.photoLightbox.photos.length : 0;
-          if (prevTotal > 1) {
-            ui.photoLightbox.index = (ui.photoLightbox.index - 1 + prevTotal) % prevTotal;
-            renderModals();
-            ensureLightboxFullResPhoto();
-          }
+          lightboxGo(-1);
           return;
         }
         if (action === 'lightbox-next') {
-          var nextTotal = Array.isArray(ui.photoLightbox.photos) ? ui.photoLightbox.photos.length : 0;
-          if (nextTotal > 1) {
-            ui.photoLightbox.index = (ui.photoLightbox.index + 1) % nextTotal;
-            renderModals();
-            ensureLightboxFullResPhoto();
-          }
+          lightboxGo(1);
           return;
         }
 
