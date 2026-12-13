@@ -67,6 +67,10 @@
     /* ---- v2.0 «Instrumento de cocina nocturno»: tokens ----
        Carbón (html.dark) es el modo principal; «papel» (claro) es la alternativa. */
     :root {
+      /* v2.2: movimiento (curvas de Emil Kowalski); iguales en los dos temas */
+      --ds-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ds-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      --ds-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
       --ds-page: #F2EDE3;
       --ds-band: #FBF8F2;
       --ds-band2: #EAE4D8;
@@ -153,6 +157,12 @@
       outline: 2px solid var(--ds-focus);
       outline-offset: 2px;
     }
+    /* v2.2 (F5): enlace para saltar la cabecera y la navegación; solo se ve al recibir el foco. */
+    .ds-skip { position: absolute; left: 8px; top: -64px; z-index: 100; padding: 10px 14px; background-color: var(--ds-page); color: var(--ds-ink); border: 1px solid var(--ds-rule-strong); font-weight: 700; }
+    .ds-skip:focus { top: 8px; }
+    /* v2.2 (F7): sin retardo de doble toque y sin arrastrar el scroll de la página desde un modal */
+    a, button, input, select, textarea, label, [data-action] { touch-action: manipulation; }
+    [role="dialog"], [role="dialog"] .overflow-y-auto { overscroll-behavior: contain; }
     .hidden {
       display: none;
     }
@@ -174,10 +184,19 @@
       to { opacity: 1; transform: translateY(0); }
     }
     .animate-fade-in {
-      animation: fadeIn 0.2s ease-out;
+      animation: fadeIn 0.2s var(--ds-ease-out);
+    }
+    @keyframes fadeOpacity { from { opacity: 0; } }
+    /* v2.2 (F6): zoom de foto solo con ratón; en táctil el toque disparaba un hover falso */
+    .ds-zoom { transition: transform 200ms var(--ds-ease-out); }
+    @media (hover: hover) and (pointer: fine) {
+      .group:hover .ds-zoom { transform: scale(1.03); }
     }
     @media (prefers-reduced-motion: reduce) {
-      .animate-fade-in { animation: none; }
+      /* menos movimiento, no cero: se mantiene el fundido y se quita el desplazamiento */
+      .animate-fade-in { animation: fadeOpacity 0.2s ease; }
+      .animate-pulse { animation: none; }
+      .group:hover .ds-zoom { transform: none; }
     }
 
     /* ---- v2.0: piezas del sistema (ds-*) ---- */
@@ -206,7 +225,7 @@
       border: 1px solid var(--ds-rule-strong); border-radius: 3px;
       background-color: transparent; color: var(--ds-ink);
       font-family: var(--ds-sans); font-weight: 600; font-size: 14px; line-height: 1;
-      cursor: pointer; transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+      cursor: pointer; transition: background-color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out), transform 100ms var(--ds-ease-out);
     }
     .ds-btn:hover { background-color: var(--ds-band2); }
     .ds-btn-icon { width: 44px; padding: 0; flex: none; }
@@ -228,7 +247,7 @@
     #reset-modal input[type="checkbox"] { accent-color: var(--ds-accent); }
     .ds-reset-opt:hover { background-color: var(--ds-sel); }
     .ds-meter { height: 6px; border-radius: 2px; overflow: hidden; background-color: var(--ds-band2); }
-    .ds-meter > span { display: block; height: 100%; background-color: var(--ds-accent); transition: width 0.3s; }
+    .ds-meter > span { display: block; height: 100%; background-color: var(--ds-accent); }
     .ds-meter.is-warn > span { background-color: var(--ds-warn); }
     .ds-meter.is-crit > span { background-color: var(--ds-crit); }
     .ds-next { background-color: var(--ds-sel); border-left: 3px solid var(--ds-accent); border-radius: 8px; }
@@ -256,7 +275,7 @@
     }
 
     /* ---- v2.0: navegación. Escritorio: pestañas arriba. Móvil: barra inferior + «Más». ---- */
-    #main-nav { display: flex; gap: 2px; overflow-x: auto; margin-bottom: -1px; scrollbar-width: none; }
+    #main-nav { position: relative; display: flex; gap: 2px; overflow-x: auto; margin-bottom: -1px; scrollbar-width: none; }
     #main-nav::-webkit-scrollbar { display: none; }
     #main-nav .tab-btn, #btn-nav-more {
       position: relative; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
@@ -264,7 +283,7 @@
       font-family: var(--ds-sans); font-weight: 600; font-size: 14px; line-height: 1.2;
       color: var(--ds-ink3); background-color: transparent;
       border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-      cursor: pointer; transition: color 0.15s, border-color 0.15s;
+      cursor: pointer; transition: color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), transform 100ms var(--ds-ease-out);
     }
     #main-nav .tab-btn:hover, #btn-nav-more:hover { color: var(--ds-ink); background-color: transparent; }
     #main-nav .tab-btn[aria-current="page"] { color: var(--ds-ink); border-bottom-color: var(--ds-accent); background-color: transparent; }
@@ -296,21 +315,261 @@
       #main-nav .tab-long { display: none; }
       #main-nav .tab-short { display: inline; }
       #main-nav .tab-badge { position: absolute; top: 5px; left: calc(50% + 6px); padding: 0 4px; font-size: 10px; }
-      #main-nav [data-nav-secondary] { display: none; }
-      #main-nav.nav-more-open { border-top-color: var(--ds-rule-strong); border-radius: 8px 8px 0 0; }
-      #main-nav.nav-more-open [data-nav-secondary] {
-        display: flex; flex-direction: row; justify-content: flex-start; gap: 12px;
+      #main-nav [data-nav-secondary] {
+        display: none; flex-direction: row; justify-content: flex-start; gap: 12px;
         grid-column: 1 / -1; order: -1;
         min-height: 52px; margin: 0; padding: 0 20px; font-size: 15px;
         border-top: 0; border-bottom: 1px solid var(--ds-rule);
+        opacity: 0; transform: translateY(6px);
+        transition: color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), opacity 200ms var(--ds-ease-out), transform 200ms var(--ds-ease-out), display 200ms allow-discrete;
       }
-      #main-nav.nav-more-open [data-nav-secondary] .tab-long { display: inline; }
-      #main-nav.nav-more-open [data-nav-secondary] .tab-short { display: none; }
-      #main-nav.nav-more-open [data-nav-secondary] .tab-badge { position: static; margin-left: auto; font-size: 11px; }
+      #main-nav [data-nav-secondary] .tab-long { display: inline; }
+      #main-nav [data-nav-secondary] .tab-short { display: none; }
+      #main-nav [data-nav-secondary] .tab-badge { position: static; margin-left: auto; font-size: 11px; }
+      #main-nav.nav-more-open { border-top-color: var(--ds-rule-strong); border-radius: 8px 8px 0 0; }
+      #main-nav.nav-more-open [data-nav-secondary] {
+        display: flex; opacity: 1; transform: translateY(0);
+      }
+      @starting-style {
+        #main-nav.nav-more-open [data-nav-secondary] {
+          opacity: 0; transform: translateY(6px);
+        }
+      }
       #main-nav.nav-more-open [data-nav-secondary][aria-current="page"] { color: var(--ds-ink); background-color: var(--ds-sel); }
       #btn-nav-more { display: flex; }
       #toast { left: 16px; right: 16px; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
     }
+
+    /* ---- v2.2 (T-025): A1 pulsar botón, A2 indicador de pestaña, A7 iconos, A12 interrumpibles ---- */
+    /* A1: pulsar botón (160 ms al pulsar, vuelta asimétrica de 100 ms al soltar; sin efecto en :disabled) */
+    .ds-btn:active:not(:disabled),
+    #main-nav .tab-btn:active:not(:disabled),
+    #btn-nav-more:active:not(:disabled) {
+      transform: scale(0.97);
+      transition-duration: 160ms;
+    }
+
+    /* A2: indicador único de pestaña activa */
+    #nav-indicator {
+      position: absolute; left: 0; bottom: 0; width: 1px; height: 2px;
+      transform-origin: 0 0; background-color: var(--ds-accent); pointer-events: none;
+      opacity: 0; transition: opacity 150ms var(--ds-ease-out);
+    }
+    #main-nav[data-indicator="on"] #nav-indicator {
+      opacity: 1;
+      transition: transform 250ms var(--ds-ease-out), opacity 150ms var(--ds-ease-out);
+    }
+    #main-nav[data-indicator="on"] .tab-btn[aria-current="page"],
+    #main-nav[data-indicator="on"] #btn-nav-more[data-active="true"] {
+      border-bottom-color: transparent;
+    }
+    @media (max-width: 767px) {
+      #nav-indicator { top: -1px; bottom: auto; }
+      #main-nav.nav-more-open #nav-indicator { opacity: 0; }
+      #main-nav[data-indicator="on"] .tab-btn[aria-current="page"],
+      #main-nav[data-indicator="on"] #btn-nav-more[data-active="true"] {
+        border-top-color: transparent;
+      }
+    }
+
+    /* A7: iconos de tema (sol <-> luna) y «Más» (menú <-> X) */
+    #btn-theme-toggle { position: relative; }
+    #btn-theme-toggle svg[data-theme-icon] {
+      position: absolute;
+      transform-box: fill-box; transform-origin: center;
+      opacity: 0; transform: rotate(-90deg) scale(0.6); pointer-events: none;
+      transition: opacity 200ms var(--ds-ease-out), transform 200ms var(--ds-ease-out);
+    }
+    #btn-theme-toggle svg[data-theme-icon-active="true"] {
+      opacity: 1; transform: rotate(0deg) scale(1);
+    }
+    #btn-nav-more .nav-more-line {
+      transform-box: fill-box; transform-origin: center;
+      transition: transform 200ms var(--ds-ease-out), opacity 200ms var(--ds-ease-out);
+    }
+    #btn-nav-more[aria-expanded="true"] .nav-more-top { transform: translateY(6px) rotate(45deg); }
+    #btn-nav-more[aria-expanded="true"] .nav-more-mid { opacity: 0; }
+    #btn-nav-more[aria-expanded="true"] .nav-more-bot { transform: translateY(-6px) rotate(-45deg); }
+
+    /* A12: toast interrumpible con @starting-style y allow-discrete */
+    #toast {
+      display: flex; opacity: 1; transform: translateY(0);
+      transition: opacity 200ms var(--ds-ease-out), transform 200ms var(--ds-ease-out), display 200ms allow-discrete;
+    }
+    @starting-style {
+      #toast { opacity: 0; transform: translateY(8px); }
+    }
+    #toast.hidden {
+      display: none; opacity: 0; transform: translateY(8px);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ds-btn:active:not(:disabled),
+      #main-nav .tab-btn:active:not(:disabled),
+      #btn-nav-more:active:not(:disabled) { transform: none; }
+      #main-nav[data-indicator="on"] #nav-indicator { transition: opacity 150ms var(--ds-ease-out); }
+      #btn-theme-toggle svg[data-theme-icon] {
+        transform: none;
+        transition: opacity 200ms var(--ds-ease-out);
+      }
+      #btn-nav-more .nav-more-line { transition: opacity 200ms var(--ds-ease-out); }
+      #toast {
+        transform: none;
+        transition: opacity 200ms var(--ds-ease-out), display 200ms allow-discrete;
+      }
+      @starting-style {
+        #toast { opacity: 0; transform: none; }
+      }
+      #toast.hidden { transform: none; }
+      @media (max-width: 767px) {
+        #main-nav [data-nav-secondary],
+        #main-nav.nav-more-open [data-nav-secondary] {
+          transform: none;
+          transition: color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), opacity 200ms var(--ds-ease-out), display 200ms allow-discrete;
+        }
+        @starting-style {
+          #main-nav.nav-more-open [data-nav-secondary] { opacity: 0; transform: none; }
+        }
+      }
+    }
+    /* ---- /v2.2 (T-025) ---- */
+
+    /* ---- v2.2 (T-026): A4 tarjetas expansibles, A5 magnéticos, A6 spotlight, A8 botones expansibles ---- */
+    /* A4: fila flex en escritorio (selector de días de Semanal); en móvil conserva scroll horizontal */
+    @media (min-width: 640px) {
+      .ds-expand-row { overflow-x: visible; }
+      .ds-expand-row > .ds-expand-card {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow: hidden;
+      }
+    }
+    @media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+      .ds-expand-row > .ds-expand-card {
+        transition: background-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), flex-grow 250ms var(--ds-ease-out);
+      }
+      .ds-expand-row > .ds-expand-card:hover {
+        flex-grow: 1.35;
+      }
+    }
+
+    /* A5 y A6: efectos de puntero solo con ratón/puntero fino */
+    @media (hover: hover) and (pointer: fine) {
+      /* A5: magnetic usa transform inline; :active usa la propiedad individual scale para componerse sin colisión */
+      [data-magnetic] {
+        transition: background-color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out), transform 300ms var(--ds-ease-out), scale 100ms var(--ds-ease-out);
+      }
+      .ds-btn[data-magnetic]:active:not(:disabled) {
+        transform: none;
+        scale: 0.97;
+        transition-duration: 160ms;
+      }
+
+      /* A6: foco radial en ::before con --mx/--my sobre el propio elemento */
+      [data-spotlight] {
+        position: relative;
+        isolation: isolate;
+      }
+      [data-spotlight]::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        border-radius: inherit;
+        background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--ds-accent) 10%, transparent), transparent 70%);
+        opacity: 0;
+        transition: opacity 150ms var(--ds-ease-out);
+      }
+      [data-spotlight]:hover::before {
+        opacity: 1;
+      }
+    }
+
+    /* A8: botones de icono del editor del Diario con etiqueta oculta en móvil y expandible en escritorio */
+    .jr-tool .ds-xlabel { display: none; }
+    @media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+      .jr-tool.ds-btn-icon {
+        display: inline-grid;
+        grid-template-columns: auto 0fr;
+        align-items: center;
+        justify-content: center;
+        justify-items: center;
+        width: auto;
+        min-width: 36px;
+        padding: 0 9px;
+        gap: 0;
+        transition: background-color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out), transform 100ms var(--ds-ease-out), grid-template-columns 200ms var(--ds-ease-out);
+      }
+      .jr-tool .ds-xlabel {
+        display: block;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        font-size: 12px;
+        font-weight: 600;
+        line-height: 1;
+        opacity: 0;
+        transition: opacity 200ms var(--ds-ease-out);
+      }
+      .jr-tool .ds-xlabel::before {
+        content: '';
+        display: inline-block;
+        width: 6px;
+      }
+      .jr-tool.ds-btn-icon:hover,
+      .jr-tool.ds-btn-icon:focus-visible {
+        grid-template-columns: auto 1fr;
+      }
+      .jr-tool.ds-btn-icon:hover .ds-xlabel,
+      .jr-tool.ds-btn-icon:focus-visible .ds-xlabel {
+        opacity: 1;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ds-expand-row > .ds-expand-card {
+        transition: background-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out);
+      }
+      .ds-expand-row > .ds-expand-card:hover {
+        flex-grow: 1;
+      }
+      [data-magnetic] {
+        transition: background-color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out);
+      }
+      .ds-btn[data-magnetic]:active:not(:disabled) { scale: none; }
+      [data-spotlight]::before,
+      [data-spotlight]:hover::before {
+        opacity: 0;
+        transition: none;
+      }
+      .jr-tool .ds-xlabel { display: none; }
+      @media (min-width: 768px) {
+        .jr-tool.ds-btn-icon,
+        .jr-tool.ds-btn-icon:hover,
+        .jr-tool.ds-btn-icon:focus-visible {
+          grid-template-columns: auto 0fr;
+          width: 36px;
+          padding: 0;
+          transition: background-color 150ms var(--ds-ease-out), border-color 150ms var(--ds-ease-out), color 150ms var(--ds-ease-out);
+        }
+      }
+    }
+    /* ---- /v2.2 (T-026) ---- */
+
+    /* ---- v2.2 (A11): intercambiar comidas entre días en la cuadrícula ---- */
+    .ds-dnd-handle { touch-action: none; cursor: grab; }
+    .ds-dnd-handle[aria-pressed="true"] { color: var(--ds-accent); border-color: var(--ds-accent); }
+    .ds-dnd-picked { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+    .ds-dnd-candidate { outline: 1px dashed var(--ds-rule-strong); outline-offset: 2px; }
+    .ds-dnd-over { outline: 2px dashed var(--ds-accent); outline-offset: 2px; background-color: var(--ds-band2); }
+    .ds-dnd-source { opacity: 0.4; }
+    .ds-dnd-ghost {
+      position: fixed; left: 0; top: 0; z-index: 60; margin: 0; pointer-events: none;
+      padding: 0.5rem 0.75rem; background-color: var(--ds-band); border: 1px solid var(--ds-rule-strong);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); cursor: grabbing;
+    }
+    body.ds-dragging, body.ds-dragging * { cursor: grabbing !important; user-select: none; }
 
     /* ---- v2.0: franja de KPIs (solo en Semana) ---- */
     .ds-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -407,6 +666,7 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
+  <a href="#app-content" class="ds-skip" data-testid="skip-link">Saltar al contenido</a>
 
   <!-- =====================================================================
        CABECERA PRINCIPAL Y NAVEGACIÓN
@@ -432,10 +692,10 @@
             title="Modo oscuro"
             class="ds-btn ds-btn-icon"
           >
-            <svg data-theme-icon="moon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <svg data-theme-icon="moon" data-theme-icon-active="true" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
             </svg>
-            <svg data-theme-icon="sun" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <svg data-theme-icon="sun" data-theme-icon-active="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
             </svg>
           </button>
@@ -527,9 +787,14 @@
           <span class="tab-long">Finanzas</span><span class="tab-short">Finanzas</span>
         </button>
         <button id="btn-nav-more" data-testid="btn-nav-more" type="button" aria-controls="main-nav" aria-expanded="false" data-active="false" aria-label="Más secciones">
-          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h10" /></svg>
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <line class="nav-more-line nav-more-top" x1="4" y1="6" x2="20" y2="6" stroke-linecap="round" />
+            <line class="nav-more-line nav-more-mid" x1="4" y1="12" x2="20" y2="12" stroke-linecap="round" />
+            <line class="nav-more-line nav-more-bot" x1="4" y1="18" x2="20" y2="18" stroke-linecap="round" />
+          </svg>
           <span>Más</span>
         </button>
+        <span id="nav-indicator" data-testid="nav-indicator" aria-hidden="true"></span>
       </nav>
     </div>
   </header>
@@ -540,19 +805,19 @@
   <section id="kpi-summary" data-testid="kpi-summary" class="ds-wrap w-full pt-4 md:pt-6">
     <div class="ds-kpis ds-band">
       <!-- KPI 1: Media diaria -->
-      <div class="ds-kpi">
+      <div class="ds-kpi" data-spotlight>
         <p class="ds-label m-0">Media diaria</p>
         <p data-testid="kpi-media-kcal" class="ds-kpi-value">—</p>
         <p data-testid="kpi-media-dif" class="ds-kpi-sub">Obj. 1.950 kcal (—)</p>
       </div>
       <!-- KPI 2: Proteína media -->
-      <div class="ds-kpi">
+      <div class="ds-kpi" data-spotlight>
         <p class="ds-label m-0">Proteína media</p>
         <p data-testid="kpi-media-prot" class="ds-kpi-value">—</p>
         <p data-testid="kpi-media-prot-pct" class="ds-kpi-sub">— · Obj. 142–145 g</p>
       </div>
       <!-- KPI 3: Días completados -->
-      <div class="ds-kpi">
+      <div class="ds-kpi" data-spotlight>
         <p class="ds-label m-0">Días completados</p>
         <p id="kpi-days-text" class="ds-kpi-value">0 / 7 <span>días</span></p>
         <div class="ds-meter mt-1.5"><span id="kpi-days-bar" style="width: 0%"></span></div>
@@ -23174,7 +23439,7 @@
     'html.dark{color-scheme:dark}',
     'html.dark body{background-color:' + DARK.page + ';color:' + DARK.text + '}',
     'html.dark *,html.dark ::before,html.dark ::after{--tw-ring-offset-color:' + DARK.surface + '}',
-    'html.dark ::placeholder{color:#8C8476}',
+    'html.dark ::placeholder{color:var(--ds-ink3)}', // v2.2 (F2): #8C8476 daba 4,2:1 sobre los campos
     // Colores fijos dentro de los SVG de los gráficos (atributos de presentación).
     'html.dark [stroke="#E2E8F0" i],html.dark [stroke="#F1F5F9" i]{stroke:' + DARK.line + '}',
     'html.dark [fill="#E2E8F0" i],html.dark [fill="#F1F5F9" i]{fill:' + DARK.line + '}',
@@ -23477,8 +23742,8 @@
     btn.setAttribute('data-theme', runtime.resolved);
     var sun = btn.querySelector('[data-theme-icon="sun"]');
     var moon = btn.querySelector('[data-theme-icon="moon"]');
-    if (sun) sun.classList.toggle('hidden', !isDark);
-    if (moon) moon.classList.toggle('hidden', isDark);
+    if (sun) sun.setAttribute('data-theme-icon-active', isDark ? 'true' : 'false');
+    if (moon) moon.setAttribute('data-theme-icon-active', isDark ? 'false' : 'true');
   }
 
   function applyResolved(resolved) {
@@ -23574,6 +23839,445 @@
 
 </script>
   <script>
+/* src/ui/motion.js */
+/**
+ * EIPCS — Utilidades de movimiento y animaciones interrumpibles (v2.2, A0).
+ *
+ * La app re-renderiza la pestaña activa con innerHTML, lo que rompe las transiciones
+ * CSS entre estados. Este módulo ofrece primitivas puras/inyectables (curvas bezier,
+ * reduced-motion, FLIP con WAAPI y tween numérico interrumpible) sin dependencias.
+ */
+(function (root, factory) {
+  'use strict';
+  var api = factory(root);
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.Motion = api;
+  }
+  if (root && root.document && root.EIPCS_MOTION_NO_AUTO !== true) {
+    api.installPointerEffects(root.document);
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (root) {
+  'use strict';
+
+  var EASE_OUT = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  var EASE_IN_OUT = 'cubic-bezier(0.77, 0, 0.175, 1)';
+
+  function bezier(x1, y1, x2, y2) {
+    var cx = 3 * x1;
+    var bx = 3 * (x2 - x1) - cx;
+    var ax = 1 - cx - bx;
+
+    var cy = 3 * y1;
+    var by = 3 * (y2 - y1) - cy;
+    var ay = 1 - cy - by;
+
+    function sampleX(u) {
+      return ((ax * u + bx) * u + cx) * u;
+    }
+
+    function sampleY(u) {
+      return ((ay * u + by) * u + cy) * u;
+    }
+
+    function sampleDerivX(u) {
+      return (3 * ax * u + 2 * bx) * u + cx;
+    }
+
+    function solveU(x) {
+      var u = x;
+      var i;
+      for (i = 0; i < 6; i++) {
+        var err = sampleX(u) - x;
+        if (Math.abs(err) < 1e-6) return u;
+        var slope = sampleDerivX(u);
+        if (Math.abs(slope) < 1e-6) break;
+        u -= err / slope;
+        if (u < 0 || u > 1) break;
+      }
+      var lo = 0;
+      var hi = 1;
+      u = x;
+      for (i = 0; i < 20; i++) {
+        var cur = sampleX(u);
+        if (Math.abs(cur - x) < 1e-6) return u;
+        if (cur < x) {
+          lo = u;
+        } else {
+          hi = u;
+        }
+        u = (lo + hi) * 0.5;
+        if (hi - lo < 1e-7) break;
+      }
+      return u;
+    }
+
+    return function (t) {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return sampleY(solveU(t));
+    };
+  }
+
+  var EASE_OUT_FN = bezier(0.23, 1, 0.32, 1);
+
+  function prefersReduced(win) {
+    var w = win || root;
+    if (!w || typeof w.matchMedia !== 'function') return false;
+    try {
+      var mq = w.matchMedia('(prefers-reduced-motion: reduce)');
+      return Boolean(mq && mq.matches);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function queryByAttr(container, attr) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    if (typeof attr !== 'string' || !attr) return [];
+    try {
+      return container.querySelectorAll('[' + attr + ']') || [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  function snapshot(container, attr) {
+    var map = {};
+    var nodes = queryByAttr(container, attr);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el || typeof el.getAttribute !== 'function' || typeof el.getBoundingClientRect !== 'function') continue;
+      var key = el.getAttribute(attr);
+      if (key === null || key === undefined || key === '') continue;
+      var rect = el.getBoundingClientRect();
+      if (!rect || typeof rect.left !== 'number' || typeof rect.top !== 'number') continue;
+      map[key] = { left: rect.left, top: rect.top };
+    }
+    return map;
+  }
+
+  function flip(container, attr, before, opts) {
+    var o = (opts && typeof opts === 'object') ? opts : {};
+    if (!before || typeof before !== 'object') return 0;
+    if (prefersReduced(o.win)) return 0;
+
+    var nodes = queryByAttr(container, attr);
+    var duration = (typeof o.duration === 'number' && o.duration > 0) ? o.duration : 250;
+    var animated = 0;
+
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el || typeof el.getAttribute !== 'function' || typeof el.getBoundingClientRect !== 'function' || typeof el.animate !== 'function') {
+        continue;
+      }
+      var key = el.getAttribute(attr);
+      if (key === null || key === undefined || key === '' || !Object.prototype.hasOwnProperty.call(before, key)) {
+        continue;
+      }
+      var prev = before[key];
+      if (!prev || typeof prev.left !== 'number' || typeof prev.top !== 'number') continue;
+      var now = el.getBoundingClientRect();
+      if (!now || typeof now.left !== 'number' || typeof now.top !== 'number') continue;
+
+      var dx = prev.left - now.left;
+      var dy = prev.top - now.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+
+      el.animate(
+        [{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
+        { duration: duration, easing: EASE_IN_OUT }
+      );
+      animated += 1;
+    }
+
+    return animated;
+  }
+
+  function defaultFormat(n) {
+    return String(Math.round(n));
+  }
+
+  function tweenNumber(el, from, to, opts) {
+    if (!el || typeof el !== 'object') {
+      return function () {};
+    }
+
+    var o = (opts && typeof opts === 'object') ? opts : {};
+    var win = o.win || root;
+    var format = typeof o.format === 'function' ? o.format : defaultFormat;
+    var duration = (typeof o.duration === 'number' && o.duration > 0) ? o.duration : 400;
+    var raf = typeof o.raf === 'function'
+      ? o.raf
+      : (win && typeof win.requestAnimationFrame === 'function'
+        ? function (cb) { return win.requestAnimationFrame(cb); }
+        : null);
+    var caf = typeof o.caf === 'function'
+      ? o.caf
+      : (win && typeof win.cancelAnimationFrame === 'function'
+        ? function (id) { win.cancelAnimationFrame(id); }
+        : null);
+    var nowFn = typeof o.now === 'function'
+      ? o.now
+      : (win && win.performance && typeof win.performance.now === 'function'
+        ? function () { return win.performance.now(); }
+        : function () { return Date.now(); });
+
+    var startVal = Number(from);
+    var endVal = Number(to);
+
+    // Interrupción: cancela el tween anterior y continúa desde el valor visible actual.
+    var prev = el._eipcsTween;
+    if (prev && prev.active) {
+      if (typeof prev.current === 'number' && isFinite(prev.current)) {
+        startVal = prev.current;
+      }
+      prev.active = false;
+      if (prev.caf && prev.rafId != null) {
+        try { prev.caf(prev.rafId); } catch (_ePrev) {}
+      }
+      prev.rafId = null;
+    }
+
+    if (!isFinite(endVal)) {
+      el._eipcsTween = null;
+      return function () {};
+    }
+
+    if (prefersReduced(win) || !raf || !isFinite(startVal) || startVal === endVal) {
+      el._eipcsTween = null;
+      el.textContent = format(endVal);
+      return function () {
+        el.textContent = format(endVal);
+      };
+    }
+
+    var startTime = nowFn();
+    var state = {
+      active: true,
+      current: startVal,
+      rafId: null,
+      caf: caf
+    };
+    el._eipcsTween = state;
+    el.textContent = format(startVal);
+
+    function step() {
+      if (!state.active || el._eipcsTween !== state) return;
+      var elapsed = nowFn() - startTime;
+      if (elapsed >= duration) {
+        state.active = false;
+        state.rafId = null;
+        state.current = endVal;
+        el._eipcsTween = null;
+        el.textContent = format(endVal);
+        return;
+      }
+      var progress = elapsed > 0 ? elapsed / duration : 0;
+      var value = startVal + (endVal - startVal) * EASE_OUT_FN(progress);
+      state.current = value;
+      el.textContent = format(value);
+      state.rafId = raf(step);
+    }
+
+    state.rafId = raf(step);
+
+    return function cancel() {
+      if (!state.active) return;
+      state.active = false;
+      if (caf && state.rafId != null) {
+        try { caf(state.rafId); } catch (_eCancel) {}
+      }
+      state.rafId = null;
+      state.current = endVal;
+      if (el._eipcsTween === state) {
+        el._eipcsTween = null;
+      }
+      el.textContent = format(endVal);
+    };
+  }
+
+  var MAGNETIC_RADIUS = 60;
+  var MAGNETIC_FACTOR = 0.15;
+  var MAGNETIC_MAX = 6;
+
+  function clamp(val, min, max) {
+    return val < min ? min : (val > max ? max : val);
+  }
+
+  function round2(val) {
+    return Math.round(val * 100) / 100;
+  }
+
+  function canRunPointerEffects(win) {
+    if (prefersReduced(win)) return false;
+    var w = win || root;
+    if (!w || typeof w.matchMedia !== 'function') return false;
+    try {
+      var mq = w.matchMedia('(hover: hover) and (pointer: fine)');
+      return Boolean(mq && mq.matches);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function normalizeRect(r) {
+    if (!r || typeof r.left !== 'number' || typeof r.top !== 'number') return null;
+    var right = typeof r.right === 'number' ? r.right : (r.left + (typeof r.width === 'number' ? r.width : 0));
+    var bottom = typeof r.bottom === 'number' ? r.bottom : (r.top + (typeof r.height === 'number' ? r.height : 0));
+    var width = typeof r.width === 'number' ? r.width : (right - r.left);
+    var height = typeof r.height === 'number' ? r.height : (bottom - r.top);
+    if (width <= 0 && height <= 0) return null;
+    return { left: r.left, top: r.top, right: right, bottom: bottom, width: width, height: height };
+  }
+
+  function findSpotlight(doc, target, x, y) {
+    var node = target;
+    if (node && node.nodeType === 3) node = node.parentNode;
+    if (node && typeof node.closest === 'function') {
+      return node.closest('[data-spotlight]');
+    }
+    if (!doc || typeof doc.querySelectorAll !== 'function') return null;
+    var list = doc.querySelectorAll('[data-spotlight]') || [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!el || typeof el.getBoundingClientRect !== 'function') continue;
+      var r = normalizeRect(el.getBoundingClientRect());
+      if (r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function installPointerEffects(doc, opts) {
+    var d = doc || (root && root.document);
+    if (!d || typeof d.addEventListener !== 'function') return false;
+    if (d._eipcsPointerEffectsInstalled) return false;
+    d._eipcsPointerEffectsInstalled = true;
+
+    var o = (opts && typeof opts === 'object') ? opts : {};
+    var win = o.win || d.defaultView || root;
+    var pendingRaf = false;
+    var lastX = 0;
+    var lastY = 0;
+    var lastTarget = null;
+    var activeMagnetics = [];
+
+    function resetMagnetics() {
+      for (var i = 0; i < activeMagnetics.length; i++) {
+        var el = activeMagnetics[i];
+        if (el && el.style && el.style.transform) {
+          el.style.transform = '';
+        }
+      }
+      activeMagnetics = [];
+    }
+
+    function flush() {
+      pendingRaf = false;
+      if (!canRunPointerEffects(win)) {
+        resetMagnetics();
+        return;
+      }
+
+      // A5: botones magnéticos ([data-magnetic])
+      var nextActive = [];
+      if (typeof d.querySelectorAll === 'function') {
+        var mags = d.querySelectorAll('[data-magnetic]') || [];
+        for (var i = 0; i < mags.length; i++) {
+          var el = mags[i];
+          if (!el || !el.style || typeof el.getBoundingClientRect !== 'function') continue;
+          var rect = normalizeRect(el.getBoundingClientRect());
+          if (!rect) {
+            if (el.style.transform) el.style.transform = '';
+            continue;
+          }
+          var nearX = clamp(lastX, rect.left, rect.right);
+          var nearY = clamp(lastY, rect.top, rect.bottom);
+          var edgeDx = lastX - nearX;
+          var edgeDy = lastY - nearY;
+          var edgeDist = Math.sqrt(edgeDx * edgeDx + edgeDy * edgeDy);
+          if (edgeDist < MAGNETIC_RADIUS) {
+            var cx = (rect.left + rect.right) * 0.5;
+            var cy = (rect.top + rect.bottom) * 0.5;
+            var tx = round2(clamp((lastX - cx) * MAGNETIC_FACTOR, -MAGNETIC_MAX, MAGNETIC_MAX));
+            var ty = round2(clamp((lastY - cy) * MAGNETIC_FACTOR, -MAGNETIC_MAX, MAGNETIC_MAX));
+            el.style.transform = 'translate(' + tx + 'px, ' + ty + 'px)';
+            nextActive.push(el);
+          } else if (el.style.transform) {
+            el.style.transform = '';
+          }
+        }
+      }
+      for (var j = 0; j < activeMagnetics.length; j++) {
+        var prev = activeMagnetics[j];
+        if (nextActive.indexOf(prev) === -1 && prev && prev.style && prev.style.transform) {
+          prev.style.transform = '';
+        }
+      }
+      activeMagnetics = nextActive;
+
+      // A6: foco que sigue al ratón ([data-spotlight])
+      var spot = findSpotlight(d, lastTarget, lastX, lastY);
+      if (spot && spot.style && typeof spot.style.setProperty === 'function' && typeof spot.getBoundingClientRect === 'function') {
+        var sr = normalizeRect(spot.getBoundingClientRect());
+        if (sr) {
+          spot.style.setProperty('--mx', round2(lastX - sr.left) + 'px');
+          spot.style.setProperty('--my', round2(lastY - sr.top) + 'px');
+        }
+      }
+    }
+
+    function scheduleFrame() {
+      var raf = typeof o.raf === 'function'
+        ? o.raf
+        : (win && typeof win.requestAnimationFrame === 'function'
+          ? function (cb) { return win.requestAnimationFrame(cb); }
+          : null);
+      if (raf) {
+        pendingRaf = true;
+        raf(flush);
+      } else {
+        flush();
+      }
+    }
+
+    function onPointerMove(e) {
+      if (!e || typeof e.clientX !== 'number' || typeof e.clientY !== 'number') return;
+      if (e.pointerType === 'touch') return;
+      if (!canRunPointerEffects(win)) {
+        resetMagnetics();
+        return;
+      }
+      lastX = e.clientX;
+      lastY = e.clientY;
+      lastTarget = e.target || null;
+      if (pendingRaf) return;
+      scheduleFrame();
+    }
+
+    d.addEventListener('pointermove', onPointerMove, { passive: true });
+    return true;
+  }
+
+  return {
+    EASE_OUT: EASE_OUT,
+    EASE_IN_OUT: EASE_IN_OUT,
+    bezier: bezier,
+    prefersReduced: prefersReduced,
+    snapshot: snapshot,
+    flip: flip,
+    tweenNumber: tweenNumber,
+    installPointerEffects: installPointerEffects
+  };
+});
+
+</script>
+  <script>
 /* src/ui/renderSemanal.js */
 (function (root, factory) {
   'use strict';
@@ -23617,7 +24321,8 @@
     edit: '<path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />',
     bolt: '<path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />',
     arrow: '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />',
-    chevron: '<path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />'
+    chevron: '<path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />',
+    grip: '<path stroke-linecap="round" d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />'
   });
 
   function semIcon(name, cls, strokeW) {
@@ -24265,7 +24970,7 @@
 
     controlsHtml += (
       '<button type="button" aria-pressed="' + (done ? 'true' : 'false') + '" data-action="toggle-meal-done" data-day="' + escapeHtml(day.id) + '" data-meal="' + escapeHtml(mealKey) + '" class="ds-btn' + (done ? ' ds-btn-accent' : '') + '">' +
-        (done ? semIcon('check', 'w-4 h-4 shrink-0', '2.5') : '') +
+        (done ? '<span class="inline-flex shrink-0" data-morph="pop" data-morph-key="done-' + escapeHtml(day.id) + '-' + escapeHtml(mealKey) + '" data-morph-state="1">' + semIcon('check', 'w-4 h-4 shrink-0', '2.5') + '</span>' : '') +
         '<span>' + (done ? 'Hecha' : 'Marcar hecha') + '</span>' +
       '</button>'
     );
@@ -24299,7 +25004,7 @@
         (isReq4
           ? '<div class="mt-2.5 pt-2 ds-rule-t flex flex-wrap items-center justify-between gap-2">' +
               '<button type="button" data-testid="btn-suggestions-' + escapeHtml(day.id) + '-' + escapeHtml(mealKey) + '" data-action="toggle-suggestions" data-day="' + escapeHtml(day.id) + '" data-meal="' + escapeHtml(mealKey) + '" aria-expanded="' + (isSugOpen ? 'true' : 'false') + '" class="inline-flex items-center gap-1.5 text-xs font-semibold ds-accent-text hover:underline cursor-pointer bg-transparent border-0 p-0">' +
-                semIcon('chevron', 'w-3.5 h-3.5 transition-transform ' + (isSugOpen ? 'rotate-180' : ''), '2.2') +
+                '<span class="inline-flex shrink-0" data-morph="turn" data-morph-key="sug-' + escapeHtml(day.id) + '-' + escapeHtml(mealKey) + '" data-morph-state="' + (isSugOpen ? '1' : '0') + '">' + semIcon('chevron', 'w-3.5 h-3.5' + (isSugOpen ? ' rotate-180' : ''), '2.2') + '</span>' +
                 '<span>¿Rechazas estas opciones? Ver sugerencias</span>' +
               '</button>' +
             '</div>' +
@@ -24358,13 +25063,18 @@
     var visibleDays = plan;
 
     var selectedDay = null;
+    var selectedDayIndex = 0;
     for (i = 0; i < visibleDays.length; i++) {
       if (visibleDays[i].id === state.selectedDayId) {
         selectedDay = visibleDays[i];
+        selectedDayIndex = i;
         break;
       }
     }
-    if (!selectedDay) selectedDay = visibleDays[0] || plan[0];
+    if (!selectedDay) {
+      selectedDay = visibleDays[0] || plan[0];
+      selectedDayIndex = 0;
+    }
     if (!selectedDay) return '';
 
     var dayMetric = metricsByDay[selectedDay.id] || weekMetrics.days[0];
@@ -24384,7 +25094,7 @@
         : 'ds-band hover:bg-[var(--ds-band2)]';
 
       dayButtons += (
-        '<button type="button" data-testid="day-pill-' + escapeHtml(d.id) + '" data-action="select-day" data-day="' + escapeHtml(d.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '" class="relative text-left px-3 py-2.5 transition-colors flex flex-col justify-between gap-1 min-w-[132px] sm:min-w-0 min-h-[44px] cursor-pointer ' + pillTone + '">' +
+        '<button type="button" data-testid="day-pill-' + escapeHtml(d.id) + '" data-action="select-day" data-day="' + escapeHtml(d.id) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '" class="ds-expand-card relative text-left px-3 py-2.5 transition-colors flex flex-col justify-between gap-1 min-w-[132px] sm:min-w-0 min-h-[44px] cursor-pointer ' + pillTone + '">' +
           '<div class="flex items-center justify-between gap-1.5">' +
             '<span class="inline-flex items-center gap-1.5 min-w-0">' +
               '<span class="ds-label ds-ink">' + escapeHtml(d.corto) + '</span>' +
@@ -24490,9 +25200,9 @@
             '</div>' +
           '</div>' +
           '<div class="w-full h-2.5 rounded-[2px] overflow-hidden flex gap-[2px] ds-band2">' +
-            '<div style="width: ' + barP + '%;background-color:var(--ds-prot)" class="h-full transition-all duration-300" title="Proteína: ' + dayMetric.prot + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctP, 1)) + '%)"></div>' +
-            '<div style="width: ' + barC + '%;background-color:var(--ds-carb)" class="h-full transition-all duration-300" title="Hidratos: ' + dayMetric.carbs + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctC, 1)) + '%)"></div>' +
-            '<div style="width: ' + barG + '%;background-color:var(--ds-fat)" class="h-full transition-all duration-300" title="Grasas: ' + dayMetric.grasas + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctG, 1)) + '%)"></div>' +
+            '<div style="width: ' + barP + '%;background-color:var(--ds-prot)" class="h-full" title="Proteína: ' + dayMetric.prot + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctP, 1)) + '%)"></div>' +
+            '<div style="width: ' + barC + '%;background-color:var(--ds-carb)" class="h-full" title="Hidratos: ' + dayMetric.carbs + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctC, 1)) + '%)"></div>' +
+            '<div style="width: ' + barG + '%;background-color:var(--ds-fat)" class="h-full" title="Grasas: ' + dayMetric.grasas + ' g (' + escapeHtml(formatDecimalES(dayMetric.pctG, 1)) + '%)"></div>' +
           '</div>' +
         '</div>' +
         (function () {
@@ -24519,11 +25229,13 @@
 
     return (
       '<div class="space-y-4 min-w-0">' +
-        '<div class="flex sm:grid sm:grid-cols-7 gap-2 overflow-x-auto pb-1 max-w-full">' +
+        '<div class="ds-expand-row flex gap-2 overflow-x-auto pb-1 max-w-full">' +
           dayButtons +
         '</div>' +
-        macroCard +
-        timelineHtml +
+        '<div data-slide-key="semanal-day" data-slide-index="' + selectedDayIndex + '" class="space-y-4 min-w-0">' +
+          macroCard +
+          timelineHtml +
+        '</div>' +
       '</div>'
     );
   }
@@ -24571,12 +25283,19 @@
           }
         }
 
+        // v2.2 (A11): solo se intercambian comidas del mismo tipo (la merienda de descanso no es un post-entreno).
+        var dndGroup = mealKey === 'post' && !d.esEntreno ? 'merienda' : mealKey;
+        var slotKey = d.id + '|' + mealKey;
+
         return (
-          '<div class="py-2 ds-rule-b last:border-b-0">' +
+          '<div class="py-2 ds-rule-b last:border-b-0"' + (isEditable ? ' data-dnd-slot="' + escapeHtml(slotKey) + '" data-dnd-group="' + escapeHtml(dndGroup) + '"' : '') + '>' +
             '<div class="flex items-center justify-between gap-1.5 mb-0.5">' +
               '<span class="text-xs font-semibold ds-ink">' + escapeHtml(label) + ' <span class="ds-meta">· ' + escapeHtml(slot.hora) + '</span></span>' +
               '<div class="flex items-center gap-1 shrink-0">' +
                 tagHtml +
+                (isEditable
+                  ? '<button type="button" data-testid="grid-drag-' + escapeHtml(d.id) + '-' + escapeHtml(mealKey) + '" data-action="dnd-pick" data-dnd-handle data-slot="' + escapeHtml(slotKey) + '" data-group="' + escapeHtml(dndGroup) + '" aria-pressed="false" aria-label="Intercambiar ' + escapeHtml(label) + ' del ' + escapeHtml(d.nombre) + ' con otro día" title="Arrastra a otro día, o pulsa y luego pulsa la otra comida" class="ds-dnd-handle inline-flex items-center justify-center w-7 h-7 rounded-[3px] border border-[var(--ds-rule-strong)] ds-ink2 bg-transparent">' + semIcon('grip', 'w-4 h-4 shrink-0', '3') + '</button>'
+                  : '') +
                 (isEditable
                   ? '<button type="button" data-testid="grid-edit-' + escapeHtml(d.id) + '-' + escapeHtml(mealKey) + '" data-action="open-meal-editor" data-day="' + escapeHtml(d.id) + '" data-meal="' + escapeHtml(mealKey) + '" class="ds-meta ds-ink text-[11px] px-2 py-0.5 rounded-[3px] border border-[var(--ds-rule-strong)] hover:bg-[var(--ds-band2)] transition-colors cursor-pointer bg-transparent">Editar</button>'
                   : '') +
@@ -24844,7 +25563,7 @@
 
       barsHtml += (
         '<g class="chart-bar-group cursor-pointer" data-day-group="' + i + '">' +
-          '<rect data-day-idx="' + i + '" tabindex="0" x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="' + (h >= 4 ? 3 : 0) + '" style="' + barStyle + '" class="transition-opacity hover:opacity-85 outline-none" />' +
+          '<rect data-day-idx="' + i + '" tabindex="0" x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="' + (h >= 4 ? 3 : 0) + '" style="' + barStyle + '" class="transition-opacity hover:opacity-85" />' +
           '<text x="' + cx + '" y="' + labelY + '" text-anchor="middle" style="fill:' + labelFill + ';font-family:var(--ds-mono)" font-size="11" font-weight="700">' + escapeHtml(formatThousandsES(kcal)) + '</text>' +
           '<text x="' + cx + '" y="' + (H - 17) + '" text-anchor="middle" style="fill:var(--ds-ink);font-family:var(--ds-mono)" font-size="11" font-weight="700">' + escapeHtml(d.corto || '') + '</text>' +
           '<text x="' + cx + '" y="' + (H - 4) + '" text-anchor="middle" style="fill:var(--ds-ink3);font-family:var(--ds-mono)" font-size="9.5" font-weight="500">' + (d.esEntreno ? 'Entreno' : 'Descanso') + '</text>' +
@@ -24926,7 +25645,7 @@
       var xG = round2(startX + (singleBarW + gap) * 2);
 
       groupsHtml += (
-        '<g class="chart-bar-group cursor-pointer outline-none" data-day-idx="' + i + '" tabindex="0">' +
+        '<g class="chart-bar-group cursor-pointer" data-day-idx="' + i + '" tabindex="0">' +
           '<rect data-macro="prot" x="' + xP + '" y="' + pY + '" width="' + singleBarW + '" height="' + pH + '" rx="' + (pH >= 4 ? 3 : 0) + '" style="fill:var(--ds-prot)" />' +
           '<text x="' + round2(xP + singleBarW / 2) + '" y="' + round2(clamp(pY - 5, 13, baseY - 5)) + '" text-anchor="middle" style="fill:var(--ds-ink2);font-family:var(--ds-mono)" font-size="9.5" font-weight="700">' + prot + '</text>' +
 
@@ -27190,7 +27909,7 @@
       var mediaHtml = safeUrl
         ? (
           '<div class="relative aspect-[4/3] w-full overflow-hidden rounded-[2px] ds-band">' +
-            '<img data-photo-id="' + esc(photoId) + '" src="' + esc(safeUrl) + '" alt="' + esc(label) + '" loading="lazy" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200" />' +
+            '<img data-photo-id="' + esc(photoId) + '" src="' + esc(safeUrl) + '" alt="' + esc(label) + '" loading="lazy" class="w-full h-full object-cover ds-zoom" />' +
             '<div class="pointer-events-none absolute inset-0 flex items-center justify-center">' +
               '<span class="opacity-0 group-hover:opacity-100 transition-opacity duration-200 inline-flex items-center gap-1 px-2 py-1 rounded-[3px] ds-meta" style="background-color:rgba(22,21,19,.78);color:rgb(236,230,218)">' +
                 progIcon('zoom', 'w-3.5 h-3.5 shrink-0') +
@@ -28186,6 +28905,12 @@
     ]);
   }
 
+  function monthSlideIndex(yearMonth) {
+    var m = /^(\d{4})-(\d{2})$/.exec(String(yearMonth || '').trim());
+    if (!m) return 0;
+    return Number(m[1]) * 12 + Number(m[2]);
+  }
+
   function renderCalendarCard(viewMonth, todayIso, journalState, Journal, esc, photoUrls) {
     var weeks = Journal.getMonthGrid(viewMonth, journalState);
     var monthLabel = formatMonthLabelES(viewMonth);
@@ -28270,7 +28995,7 @@
         '</div>' +
         '<div>' +
           '<div class="grid grid-cols-7">' + headerRow + '</div>' +
-          '<div class="grid grid-cols-7 border-t border-l border-[var(--ds-rule)] rounded-sm overflow-hidden">' +
+          '<div data-slide-key="journal-month" data-slide-index="' + monthSlideIndex(viewMonth) + '" class="grid grid-cols-7 border-t border-l border-[var(--ds-rule)] rounded-sm overflow-hidden">' +
             cellsHtml +
           '</div>' +
         '</div>' +
@@ -28524,8 +29249,12 @@
     return '<button type="button" data-jr-keep="1" data-action="journal-mode" data-mode="' + mode + '" aria-pressed="' + (mode === current ? 'true' : 'false') + '" class="jr-mode-btn ds-btn px-3 text-xs sm:text-sm">' + ICONS[mode] + '<span>' + label + '</span></button>';
   }
 
+  function xlabel(text) {
+    return '<span class="ds-xlabel" aria-hidden="true">' + text + '</span>';
+  }
+
   function fmtButton(cmd, content, label) {
-    return '<button type="button" data-jr-keep="1" data-action="journal-fmt" data-cmd="' + cmd + '" title="' + label + '" aria-label="' + label + '" class="' + TOOL_BTN_CLS + '">' + content + '</button>';
+    return '<button type="button" data-jr-keep="1" data-action="journal-fmt" data-cmd="' + cmd + '" title="' + label + '" aria-label="' + label + '" class="' + TOOL_BTN_CLS + '">' + content + xlabel(label) + '</button>';
   }
 
   var TOOL_SEP = '<span class="w-px h-5 mx-1 shrink-0" style="background-color:var(--ds-rule)" aria-hidden="true"></span>';
@@ -28545,11 +29274,18 @@
   function renderToolbar(mode, penColor, markerColor) {
     return (
       '<div data-testid="journal-toolbar" class="relative ds-band p-2 sm:p-2.5 space-y-2">' +
-        '<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Herramienta">' +
-          modeButton('type', 'Texto', mode) +
-          modeButton('pen', 'Lápiz', mode) +
-          modeButton('marker', 'Rotulador', mode) +
-          modeButton('eraser', 'Goma', mode) +
+        '<div class="flex flex-wrap items-center justify-between gap-1.5">' +
+          '<div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Herramienta">' +
+            modeButton('type', 'Texto', mode) +
+            modeButton('pen', 'Lápiz', mode) +
+            modeButton('marker', 'Rotulador', mode) +
+            modeButton('eraser', 'Goma', mode) +
+          '</div>' +
+          '<div class="flex items-center gap-1">' +
+            '<label for="journal-cover-input" data-jr-keep="1" title="Foto del día" aria-label="Añadir foto del día" class="' + TOOL_BTN_CLS + '">' + ICONS.image + xlabel('Foto del día') + '</label>' +
+            '<button type="button" data-jr-keep="1" data-action="journal-undo" title="Deshacer" aria-label="Deshacer" class="' + TOOL_BTN_CLS + '">' + ICONS.undo + xlabel('Deshacer') + '</button>' +
+            '<button type="button" data-jr-keep="1" data-action="journal-redo" title="Rehacer" aria-label="Rehacer" class="' + TOOL_BTN_CLS + '">' + ICONS.redo + xlabel('Rehacer') + '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Formato">' +
           fmtButton('h1', '<span class="font-bold text-xs">H1</span>', 'Título grande') +
@@ -28569,6 +29305,7 @@
           '<div class="sm:relative">' +
             '<button type="button" data-jr-keep="1" data-action="journal-palette" data-palette="color" title="Color del texto y del lápiz" aria-label="Color del texto y del lápiz" class="' + TOOL_BTN_CLS + '">' +
               '<span class="flex flex-col items-center leading-none"><span class="text-sm font-bold">A</span><span id="journal-color-bar" class="block w-4 h-1 rounded-full mt-0.5 jr-swatch-' + penColor + '"></span></span>' +
+              xlabel('Color del texto y del lápiz') +
             '</button>' +
             '<div id="journal-pop-color" class="hidden absolute z-20 top-full left-2 right-2 sm:left-0 sm:right-auto sm:w-max mt-1 p-1.5 ds-band2 border rounded-[3px] flex flex-wrap gap-1" style="border-color:var(--ds-rule-strong);border-radius:3px">' +
               paletteSwatches('color', ['ink', 'gray', 'red', 'orange', 'green', 'blue', 'purple']) +
@@ -28577,17 +29314,13 @@
           '<div class="sm:relative">' +
             '<button type="button" data-jr-keep="1" data-action="journal-palette" data-palette="highlight" title="Resaltado y rotulador" aria-label="Resaltado y rotulador" class="' + TOOL_BTN_CLS + '">' +
               '<span class="flex flex-col items-center leading-none">' + ICONS.marker2 + '<span id="journal-highlight-bar" class="block w-4 h-1 rounded-full mt-0.5 jr-hl-' + markerColor + '"></span></span>' +
+              xlabel('Resaltado y rotulador') +
             '</button>' +
             '<div id="journal-pop-highlight" class="hidden absolute z-20 top-full left-2 right-2 sm:left-0 sm:right-auto sm:w-max mt-1 p-1.5 ds-band2 border rounded-[3px] flex flex-wrap gap-1" style="border-color:var(--ds-rule-strong);border-radius:3px">' +
               paletteSwatches('highlight', ['yellow', 'green', 'blue', 'pink', 'purple', 'none']) +
             '</div>' +
           '</div>' +
           fmtButton('removeFormat', ICONS.clear, 'Quitar formato') +
-          TOOL_SEP +
-          '<label for="journal-cover-input" data-jr-keep="1" title="Foto del día" aria-label="Añadir foto del día" class="' + TOOL_BTN_CLS + '">' + ICONS.image + '</label>' +
-          '<span class="flex-1"></span>' +
-          '<button type="button" data-jr-keep="1" data-action="journal-undo" title="Deshacer" aria-label="Deshacer" class="' + TOOL_BTN_CLS + '">' + ICONS.undo + '</button>' +
-          '<button type="button" data-jr-keep="1" data-action="journal-redo" title="Rehacer" aria-label="Rehacer" class="' + TOOL_BTN_CLS + '">' + ICONS.redo + '</button>' +
         '</div>' +
       '</div>'
     );
@@ -30176,27 +30909,27 @@
 
     return (
       '<section aria-label="Resumen del mes" class="ds-band grid grid-cols-2 lg:grid-cols-5">' +
-        '<div data-testid="fin-kpi-income" class="p-3.5 sm:p-4 min-w-0">' +
+        '<div data-testid="fin-kpi-income" data-spotlight class="p-3.5 sm:p-4 min-w-0">' +
           '<p class="ds-label m-0">Ingresos</p>' +
-          '<p class="ds-num-m ds-accent-text m-0 mt-1.5">' + esc(Finance.formatCents(summary.income)) + '</p>' +
+          '<p class="ds-num-m ds-accent-text m-0 mt-1.5" data-count-key="fin-income" data-count-value="' + summary.income + '" data-count-fmt="cents">' + esc(Finance.formatCents(summary.income)) + '</p>' +
           '<p class="ds-meta m-0 mt-1">Total del mes</p>' +
         '</div>' +
-        '<div data-testid="fin-kpi-expense" class="p-3.5 sm:p-4 min-w-0 ds-rule-l">' +
+        '<div data-testid="fin-kpi-expense" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-l">' +
           '<p class="ds-label m-0">Gastos</p>' +
-          '<p class="ds-num-m ds-ink m-0 mt-1.5">' + esc(Finance.formatCents(summary.expense)) + '</p>' +
+          '<p class="ds-num-m ds-ink m-0 mt-1.5" data-count-key="fin-expense" data-count-value="' + summary.expense + '" data-count-fmt="cents">' + esc(Finance.formatCents(summary.expense)) + '</p>' +
           '<p class="ds-meta m-0 mt-1">Total del mes</p>' +
         '</div>' +
-        '<div data-testid="fin-kpi-balance" class="p-3.5 sm:p-4 min-w-0 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
+        '<div data-testid="fin-kpi-balance" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
           '<p class="ds-label m-0">Balance</p>' +
-          '<p class="ds-num-m m-0 mt-1.5 ' + balanceCls + '">' + esc((summary.balance > 0 ? '+' : '') + Finance.formatCents(summary.balance)) + '</p>' +
+          '<p class="ds-num-m m-0 mt-1.5 ' + balanceCls + '" data-count-key="fin-balance" data-count-value="' + summary.balance + '" data-count-fmt="cents-signed">' + esc((summary.balance > 0 ? '+' : '') + Finance.formatCents(summary.balance)) + '</p>' +
           '<p class="ds-meta m-0 mt-1">Ingresos − gastos</p>' +
         '</div>' +
-        '<div data-testid="fin-kpi-savings" class="p-3.5 sm:p-4 min-w-0 ds-rule-t ds-rule-l lg:border-t-0">' +
+        '<div data-testid="fin-kpi-savings" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-t ds-rule-l lg:border-t-0">' +
           '<p class="ds-label m-0">Tasa de ahorro</p>' +
           '<p class="ds-num-m ds-accent-text m-0 mt-1.5">' + esc(savingsStr) + '</p>' +
           '<p class="ds-meta m-0 mt-1">' + (summary.savingsRatePct !== null ? 'Sobre ingresos' : 'Sin ingresos este mes') + '</p>' +
         '</div>' +
-        '<div data-testid="fin-kpi-forecast" class="p-3.5 sm:p-4 min-w-0 col-span-2 lg:col-span-1 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
+        '<div data-testid="fin-kpi-forecast" data-spotlight class="p-3.5 sm:p-4 min-w-0 col-span-2 lg:col-span-1 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
           '<p class="ds-label m-0">Previsión de cierre</p>' +
           '<p class="ds-num-m ds-ink m-0 mt-1.5">' + esc(forecastValStr) + '</p>' +
           '<p class="ds-meta m-0 mt-1 truncate">' + esc(forecastSubStr) + '</p>' +
@@ -30615,7 +31348,7 @@
             : '';
 
           rowsHtml += (
-            '<div data-testid="fin-tx-row" data-tx-id="' + esc(item.id) + '" class="py-1.5 ds-rule-b last:border-b-0">' +
+            '<div data-testid="fin-tx-row" data-tx-id="' + esc(item.id) + '" data-flip-key="fin-' + esc(item.id) + '" class="py-1.5 ds-rule-b last:border-b-0">' +
               '<div class="flex items-center justify-between gap-2 min-h-[40px]">' +
                 '<div class="flex items-center gap-2.5 min-w-0 flex-1">' +
                   '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + dotColor + '" aria-hidden="true"></span>' +
@@ -31036,7 +31769,7 @@
     for (var s = 1; s <= 8; s++) {
       var active = selectedSlot === s;
       swatchesHtml += (
-        '<button type="button" data-testid="fin-color-slot-' + s + '" data-action="fin-modal-color" data-color-slot="' + s + '" aria-label="Color ' + s + '" aria-pressed="' + (active ? 'true' : 'false') + '" class="h-9 rounded-[3px] border-2 flex items-center justify-center transition-all ' + (active ? 'border-[var(--ds-ink)] scale-105' : 'border-transparent hover:border-[var(--ds-rule-strong)]') + '" style="background-color:' + CATEGORY_COLORS[s] + '">' +
+        '<button type="button" data-testid="fin-color-slot-' + s + '" data-action="fin-modal-color" data-color-slot="' + s + '" aria-label="Color ' + s + '" aria-pressed="' + (active ? 'true' : 'false') + '" class="h-9 rounded-[3px] border-2 flex items-center justify-center transition-colors ' + (active ? 'border-[var(--ds-ink)] scale-105' : 'border-transparent hover:border-[var(--ds-rule-strong)]') + '" style="background-color:' + CATEGORY_COLORS[s] + '">' +
           (active ? '<span class="text-white">' + finIcon('check', 'w-4 h-4') + '</span>' : '') +
         '</button>'
       );
@@ -32381,7 +33114,7 @@
           : '';
 
         cards.push(
-          '<div data-testid="food-item-card" data-food-id="' + esc(food.id) + '" class="py-3 ds-rule-b last:border-b-0">' +
+          '<div data-testid="food-item-card" data-food-id="' + esc(food.id) + '" data-flip-key="food-' + esc(food.id) + '" class="py-3 ds-rule-b last:border-b-0">' +
             '<div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">' +
               '<div class="min-w-0 space-y-1.5 flex-1">' +
                 '<div class="flex flex-wrap items-center gap-1.5">' +
@@ -33228,7 +33961,7 @@
     var isConfirmingDelete = isCustom && opts.confirmDeleteDishId === dish.id;
     var compatibleDays = getCompatibleDays(dish.category, opts.plan);
 
-    var quickAssignOptions = '<option value="">Asignar a un día...</option>';
+    var quickAssignOptions = '<option value="">Asignar a un día…</option>';
     for (var i = 0; i < compatibleDays.length; i++) {
       var cd = compatibleDays[i];
       quickAssignOptions += '<option value="' + esc(cd.dayId + '|' + cd.mealKey) + '">' + esc(cd.label) + '</option>';
@@ -33255,7 +33988,7 @@
     }
 
     return (
-      '<article data-testid="catalog-dish-card" data-dish-id="' + esc(dish.id) + '" data-category="' + esc(dish.category) + '" class="p-4 flex flex-col justify-between gap-3 min-w-0 border-b border-r border-[var(--ds-rule)]">' +
+      '<article data-testid="catalog-dish-card" data-dish-id="' + esc(dish.id) + '" data-flip-key="dish-' + esc(dish.id) + '" data-category="' + esc(dish.category) + '" class="p-4 flex flex-col justify-between gap-3 min-w-0 border-b border-r border-[var(--ds-rule)]">' +
         '<div class="min-w-0">' +
           '<div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">' +
             '<div class="flex flex-wrap items-center gap-1.5">' +
@@ -34687,7 +35420,7 @@
           '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 ds-rule-t">' +
             '<button type="button" data-testid="btn-cancel-meal-edit" data-action="editor-cancel" class="ds-btn">Cancelar</button>' +
             (mode === 'text'
-              ? '<button type="button" data-testid="btn-save-meal-edit" data-action="editor-save" class="ds-btn ds-btn-accent">Guardar cambios</button>'
+              ? '<button type="button" data-testid="btn-save-meal-edit" data-magnetic data-action="editor-save" class="ds-btn ds-btn-accent">Guardar cambios</button>'
               : '') +
           '</div>' +
         '</div>' +
@@ -34774,7 +35507,7 @@
 
           '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 ds-rule-t">' +
             '<button type="button" data-testid="btn-cancel-dish" data-action="dish-cancel" class="ds-btn">Cancelar</button>' +
-            '<button type="button" data-testid="btn-save-dish" data-action="dish-save" class="ds-btn ds-btn-accent">' + (isEditing ? 'Guardar cambios' : 'Añadir plato') + '</button>' +
+            '<button type="button" data-testid="btn-save-dish" data-magnetic data-action="dish-save" class="ds-btn ds-btn-accent">' + (isEditing ? 'Guardar cambios' : 'Añadir plato') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -34891,7 +35624,7 @@
             '<button type="button" data-testid="btn-reset-goals" data-action="goals-reset" class="ds-btn ds-btn-crit text-xs sm:text-sm">Restaurar por defecto</button>' +
             '<div class="flex flex-wrap items-center gap-2">' +
               '<button type="button" data-testid="btn-cancel-goals" data-action="goals-cancel" class="ds-btn">Cancelar</button>' +
-              '<button type="button" data-testid="btn-save-goals" data-action="goals-save" class="ds-btn ds-btn-accent">Guardar objetivos</button>' +
+              '<button type="button" data-testid="btn-save-goals" data-magnetic data-action="goals-save" class="ds-btn ds-btn-accent">Guardar objetivos</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -35039,7 +35772,7 @@
 
           '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 ds-rule-t">' +
             '<button type="button" data-testid="btn-cancel-review" data-action="review-cancel" class="ds-btn">Cancelar</button>' +
-            '<button type="button" data-testid="btn-save-review" data-action="review-save" class="ds-btn ds-btn-accent">' + (isEditing ? 'Guardar cambios' : 'Guardar revisión') + '</button>' +
+            '<button type="button" data-testid="btn-save-review" data-magnetic data-action="review-save" class="ds-btn ds-btn-accent">' + (isEditing ? 'Guardar cambios' : 'Guardar revisión') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -35110,7 +35843,8 @@
               modalIcon('close', 'w-5 h-5 shrink-0') +
             '</button>' +
           '</div>' +
-          imgHtml +
+          // v2.2 (A9): la foto entra desde el lado hacia el que se navega (app.js anima data-slide-*).
+          '<div data-slide-key="lightbox" data-slide-index="' + idx + '" data-slide-wrap="' + total + '">' + imgHtml + '</div>' +
           navHtml +
         '</div>' +
       '</div>'
@@ -35186,7 +35920,7 @@
 
           '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 ds-rule-t">' +
             '<button type="button" data-testid="btn-cancel-randomize" data-action="cancel-randomize" class="ds-btn">Cancelar</button>' +
-            '<button type="button" data-testid="btn-confirm-randomize" data-action="confirm-randomize" class="ds-btn ds-btn-accent">Generar semana</button>' +
+            '<button type="button" data-testid="btn-confirm-randomize" data-magnetic data-action="confirm-randomize" class="ds-btn ds-btn-accent">Generar semana</button>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -35540,7 +36274,7 @@
           errorHtml +
           infoHtml +
 
-          '<button type="button" data-testid="btn-auth-submit" data-action="auth-submit"' + (isBusy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent w-full disabled:opacity-60">' +
+          '<button type="button" data-testid="btn-auth-submit" data-magnetic data-action="auth-submit"' + (isBusy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent w-full disabled:opacity-60">' +
             submitLabel +
           '</button>' +
 
@@ -35968,6 +36702,7 @@
       CloudAuth: ns.CloudAuth || {},
       MediaProcessor: ns.MediaProcessor || {},
       Formatters: ns.Formatters || {},
+      Motion: ns.Motion || null,
       RenderSemanal: ns.RenderSemanal || {},
       RenderMacros: ns.RenderMacros || {},
       RenderMercadona: ns.RenderMercadona || {},
@@ -36099,6 +36834,7 @@
     var CloudAuth = mods.CloudAuth;
     var MediaProcessor = mods.MediaProcessor;
     var Formatters = mods.Formatters;
+    var Motion = mods.Motion; // v2.2: null si motion.js no está cargado (las animaciones se omiten)
     var RenderSemanal = mods.RenderSemanal;
     var RenderMacros = mods.RenderMacros;
     var RenderMercadona = mods.RenderMercadona;
@@ -36932,6 +37668,12 @@
     }
 
     function persist(skipCloudPush) {
+      // v2.2 (A13): tras otro cambio, deshacer restauraría también lo que no se quiere deshacer.
+      if (undoArmed) {
+        undoArmed = null;
+        var undoBtnEl = document.getElementById('toast-undo');
+        if (undoBtnEl) undoBtnEl.classList.add('hidden');
+      }
       state.updatedAt = new Date().toISOString();
       if (typeof State.saveState === 'function') {
         State.saveState(state, undefined, auth.activeAccountId || undefined);
@@ -37099,15 +37841,244 @@
       var msgEl = document.getElementById('toast-msg');
       if (!toastEl || !msgEl) return;
       msgEl.textContent = String(message || '');
+      // v2.2 (A13): el aviso de un borrado confirmado ofrece «Deshacer»; cualquier otro aviso no.
+      undoArmed = undoPending;
+      undoPending = null;
+      var undoBtn = getToastUndoButton(toastEl);
+      if (undoBtn) undoBtn.classList.toggle('hidden', !undoArmed);
       toastEl.classList.remove('hidden');
       toastEl.classList.add('flex');
       if (toastTimer) {
         clearTimeout(toastTimer);
       }
       toastTimer = setTimeout(function () {
+        undoArmed = null;
         toastEl.classList.add('hidden');
         toastEl.classList.remove('flex');
-      }, 2800);
+      }, undoArmed ? 5000 : 2800);
+    }
+
+    // ---- v2.2 (A13): borrar con confirmación + «Deshacer» animado ----
+    var UNDOABLE_DELETES = { 'confirm-delete-dish': true, 'food-confirm-delete': true, 'fin-confirm-delete': true };
+    var undoPending = null; // { snap, key } desde el clic de borrado hasta su aviso
+    var undoArmed = null;   // { snap, key } mientras el aviso ofrece «Deshacer»
+    var undoCollapsing = false;
+
+    function getToastUndoButton(toastEl) {
+      var b = document.getElementById('toast-undo');
+      if (!b && typeof document.createElement === 'function') {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'toast-undo';
+        b.setAttribute('data-testid', 'toast-undo');
+        b.className = 'hidden ml-2 px-2 py-1 font-bold underline underline-offset-2';
+        b.textContent = 'Deshacer';
+        b.addEventListener('click', performUndo);
+        toastEl.appendChild(b);
+      }
+      return b;
+    }
+
+    function findFlipRow(key) {
+      var c = document.getElementById('app-content');
+      var rows = (key && c && typeof c.querySelectorAll === 'function') ? c.querySelectorAll('[data-flip-key]') : [];
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute('data-flip-key') === key) return rows[i];
+      }
+      return null;
+    }
+
+    // Devuelve true si se queda con el clic: pliega la fila y vuelve a pulsar el botón al terminar.
+    function beginUndoableDelete(btn) {
+      if (btn._eipcsCollapsed) return false;
+      if (undoCollapsing) return true;
+      var row = typeof btn.closest === 'function' ? btn.closest('[data-flip-key]') : null;
+      undoPending = { snap: JSON.stringify(state), key: row ? row.getAttribute('data-flip-key') : null };
+      setTimeout(function () { undoPending = null; }, 0); // si el borrado no llega a mostrar su aviso
+      if (!row || !Motion || Motion.prefersReduced() || typeof row.animate !== 'function') return false;
+      var pending = undoPending;
+      undoCollapsing = true;
+      row.style.overflow = 'hidden';
+      var anim = row.animate(
+        [{ height: row.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px' }],
+        { duration: 200, easing: Motion.EASE_OUT, fill: 'forwards' }
+      );
+      anim.onfinish = function () {
+        undoCollapsing = false;
+        if (!document.body.contains(btn)) return; // la vista cambió durante el plegado: no se borra
+        undoPending = pending;
+        btn._eipcsCollapsed = true;
+        btn.click();
+      };
+      return true;
+    }
+
+    function performUndo() {
+      var u = undoArmed;
+      if (!u) return;
+      undoArmed = null;
+      var restored = JSON.parse(u.snap);
+      state = preserveRuntimeFields(restored, state);
+      syncSharedDishesLocal(state.customDishes);
+      // El borrado de un plato compartido también lo quitó de la nube: se vuelve a subir.
+      if (u.key && u.key.indexOf('dish-') === 0 && isApprovedCloudUser() && typeof auth.client.upsertSharedDish === 'function') {
+        var dishes = Array.isArray(state.customDishes) ? state.customDishes : [];
+        for (var i = 0; i < dishes.length; i++) {
+          if (dishes[i] && 'dish-' + dishes[i].id === u.key && dishes[i].isShared) {
+            auth.client.upsertSharedDish(dishes[i], dishes[i].createdByName || getCurrentAuthorName());
+          }
+        }
+      }
+      persist();
+      render();
+      var row = findFlipRow(u.key);
+      if (row && Motion && !Motion.prefersReduced() && typeof row.animate === 'function') {
+        row.animate(
+          [{ height: '0px', opacity: 0, overflow: 'hidden' }, { height: row.offsetHeight + 'px', opacity: 1, overflow: 'hidden' }],
+          { duration: 200, easing: Motion.EASE_OUT }
+        );
+      }
+      showToast('Restaurado');
+    }
+
+    // ---- v2.2 (A11): intercambiar comidas entre días (arrastrar, o pulsar asa y luego la otra) ----
+    var dndPicked = null; // { slot: 'dayId|mealKey', group } elegido con un clic, a la espera de la otra comida
+    var dndDrag = null;   // arrastre con puntero en curso
+    var dndSuppressUntil = 0; // el clic que sigue a soltar un arrastre no cuenta como «elegir»
+
+    function swapMeals(slotA, slotB) {
+      var a = slotA.split('|');
+      var b = slotB.split('|');
+      var dayA = plan.find(function (d) { return d.id === a[0]; });
+      var dayB = plan.find(function (d) { return d.id === b[0]; });
+      if (!dayA || !dayB || typeof Calculator.resolveDayPlan !== 'function' || typeof State.setMealOverride !== 'function') return false;
+      var sa = (Calculator.resolveDayPlan(dayA, state).slots || {})[a[1]];
+      var sb = (Calculator.resolveDayPlan(dayB, state).slots || {})[b[1]];
+      if (!sa || !sb || sa.esDescansoInfo || sb.esDescansoInfo) return false;
+      function asOverride(s) {
+        var ov = { texto: s.texto, macros: s.macros, source: s.override ? s.override.source : 'custom', updatedAt: new Date().toISOString() };
+        if (s.override && s.override.dishId) ov.dishId = s.override.dishId;
+        if (s.override && s.override.parseMeta) ov.parseMeta = s.override.parseMeta; // conserva «macros manuales» para el editor
+        return ov;
+      }
+      undoPending = { snap: JSON.stringify(state), key: null };
+      setTimeout(function () { undoPending = null; }, 0);
+      var next = State.setMealOverride(state, a[0], a[1], asOverride(sb));
+      next = State.setMealOverride(next, b[0], b[1], asOverride(sa));
+      state = preserveRuntimeFields(next, state);
+      dndPicked = null;
+      persist();
+      render();
+      showToast('Comidas intercambiadas: ' + dayA.nombre + ' y ' + dayB.nombre);
+      return true;
+    }
+
+    function dndCompatible(slot, group) {
+      return Boolean(dndPicked && dndPicked.group === group && dndPicked.slot.split('|')[0] !== slot.split('|')[0]);
+    }
+
+    function markDndPicked(rootEl) {
+      if (!dndPicked || !rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      var rows = rootEl.querySelectorAll('[data-dnd-slot]');
+      for (var i = 0; i < rows.length; i++) {
+        var slot = rows[i].getAttribute('data-dnd-slot');
+        if (slot === dndPicked.slot) {
+          rows[i].classList.add('ds-dnd-picked');
+          var h = rows[i].querySelector('[data-dnd-handle]');
+          if (h) h.setAttribute('aria-pressed', 'true');
+        } else if (dndCompatible(slot, rows[i].getAttribute('data-dnd-group'))) {
+          rows[i].classList.add('ds-dnd-candidate');
+        }
+      }
+    }
+
+    function handleDndPick(btn) {
+      if (Date.now() < dndSuppressUntil) return;
+      var slot = btn.getAttribute('data-slot');
+      var group = btn.getAttribute('data-group');
+      var swapped = dndCompatible(slot, group) && swapMeals(dndPicked.slot, slot);
+      if (!swapped) {
+        var unpick = dndPicked && dndPicked.slot === slot;
+        dndPicked = unpick ? null : { slot: slot, group: group };
+        render();
+      }
+      // render() rehace los botones: el foco vuelve al asa pulsada (también tras intercambiar).
+      var c = document.getElementById('app-content');
+      var again = c ? c.querySelector('[data-dnd-handle][data-slot="' + slot + '"]') : null;
+      if (again) again.focus();
+      if (swapped) return;
+      if (!unpick) showToast('Pulsa la misma comida en otro día para intercambiarlas');
+    }
+
+    function dndCleanup() {
+      var d = dndDrag;
+      dndDrag = null;
+      if (!d) return;
+      if (d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+      if (d.row) d.row.classList.remove('ds-dnd-source');
+      if (d.over) d.over.classList.remove('ds-dnd-over');
+      document.body.classList.remove('ds-dragging');
+    }
+
+    function dndPointerDown(e) {
+      var handle = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-dnd-handle]') : null;
+      if (!handle || e.button !== 0 || dndDrag) return;
+      dndSuppressUntil = 0; // un gesto nuevo: su clic sí cuenta
+      var row = handle.closest('[data-dnd-slot]');
+      if (!row) return;
+      dndDrag = { handle: handle, row: row, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, started: false, ghost: null, over: null };
+      if (typeof handle.setPointerCapture === 'function') handle.setPointerCapture(e.pointerId);
+    }
+
+    function dndPointerMove(e) {
+      var d = dndDrag;
+      if (!d || e.pointerId !== d.pointerId) return;
+      if (!d.started) {
+        if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) < 6) return;
+        var r = d.row.getBoundingClientRect();
+        d.started = true;
+        d.dx = d.x0 - r.left;
+        d.dy = d.y0 - r.top;
+        d.ghost = d.row.cloneNode(true);
+        d.ghost.removeAttribute('data-dnd-slot');
+        d.ghost.setAttribute('aria-hidden', 'true');
+        d.ghost.className += ' ds-dnd-ghost';
+        d.ghost.style.width = r.width + 'px';
+        document.body.appendChild(d.ghost);
+        d.row.classList.add('ds-dnd-source');
+        document.body.classList.add('ds-dragging');
+        dndPicked = { slot: d.row.getAttribute('data-dnd-slot'), group: d.row.getAttribute('data-dnd-group') };
+        markDndPicked(document.getElementById('app-content'));
+      }
+      d.ghost.style.transform = 'translate(' + (e.clientX - d.dx) + 'px,' + (e.clientY - d.dy) + 'px) scale(1.02)';
+      var hit = document.elementFromPoint(e.clientX, e.clientY);
+      var target = hit && typeof hit.closest === 'function' ? hit.closest('[data-dnd-slot]') : null;
+      if (target && !dndCompatible(target.getAttribute('data-dnd-slot'), target.getAttribute('data-dnd-group'))) target = null;
+      if (target !== d.over) {
+        if (d.over) d.over.classList.remove('ds-dnd-over');
+        if (target) target.classList.add('ds-dnd-over');
+        d.over = target;
+      }
+    }
+
+    function dndPointerUp(e) {
+      var d = dndDrag;
+      if (!d || e.pointerId !== d.pointerId) return;
+      if (!d.started) { dndDrag = null; return; } // sin movimiento: es un clic, lo atiende handleDndPick
+      var from = d.row.getAttribute('data-dnd-slot');
+      var to = d.over ? d.over.getAttribute('data-dnd-slot') : null;
+      dndCleanup();
+      dndPicked = null;
+      dndSuppressUntil = Date.now() + 400;
+      if (!to || !swapMeals(from, to)) render();
+    }
+
+    function dndCancel(e) {
+      var d = dndDrag;
+      if (!d || (e && e.pointerId !== undefined && e.pointerId !== d.pointerId)) return;
+      var started = d.started;
+      dndCleanup();
+      if (started) { dndPicked = null; render(); }
     }
 
     function copyTextToClipboard(text, onSuccess, onFail) {
@@ -37244,6 +38215,7 @@
         // v2.0: el estilo activo lo da el CSS de #main-nav con [aria-current="page"].
       }
       syncNavMoreState();
+      positionNavIndicator();
 
       // Franja de KPIs: visible solo en la pestaña 'semanal'
       var kpiSummaryEl = document.getElementById('kpi-summary');
@@ -37254,7 +38226,8 @@
       // KPI 1: Media diaria
       var kpiKcalEl = document.querySelector('[data-testid="kpi-media-kcal"]');
       if (kpiKcalEl) {
-        kpiKcalEl.innerHTML = formatDec(avg.kcal, 1) + ' <span class="text-xs font-semibold text-slate-500">kcal</span>';
+        kpiKcalEl.innerHTML = '<span data-count-key="kpi-kcal" data-count-value="' + avg.kcal + '" data-count-fmt="dec1">' + formatDec(avg.kcal, 1) + '</span> <span class="text-xs font-semibold text-slate-500">kcal</span>';
+        animateCounters(kpiKcalEl);
       }
       var kpiDifEl = document.querySelector('[data-testid="kpi-media-dif"]');
       if (kpiDifEl) {
@@ -37267,7 +38240,8 @@
       // KPI 2: Proteína media
       var kpiProtEl = document.querySelector('[data-testid="kpi-media-prot"]');
       if (kpiProtEl) {
-        kpiProtEl.innerHTML = formatDec(avg.prot, 1) + ' <span class="text-xs font-semibold text-slate-500">g</span>';
+        kpiProtEl.innerHTML = '<span data-count-key="kpi-prot" data-count-value="' + avg.prot + '" data-count-fmt="dec1">' + formatDec(avg.prot, 1) + '</span> <span class="text-xs font-semibold text-slate-500">g</span>';
+        animateCounters(kpiProtEl);
       }
       var kpiProtPctEl = document.querySelector('[data-testid="kpi-media-prot-pct"]');
       if (kpiProtPctEl) {
@@ -37291,7 +38265,8 @@
       }
       var kpiDaysText = document.getElementById('kpi-days-text');
       if (kpiDaysText) {
-        kpiDaysText.innerHTML = completedDays + ' / ' + plan.length + ' <span class="text-xs font-semibold text-slate-500">días</span>';
+        kpiDaysText.innerHTML = '<span data-count-key="kpi-days" data-count-value="' + completedDays + '" data-count-fmt="frac" data-count-total="' + plan.length + '">' + completedDays + ' / ' + plan.length + '</span> <span class="text-xs font-semibold text-slate-500">días</span>';
+        animateCounters(kpiDaysText);
       }
       var kpiDaysBar = document.getElementById('kpi-days-bar');
       if (kpiDaysBar) {
@@ -37442,6 +38417,9 @@
         }
       }
       modalRoot.innerHTML = html;
+      var modalKey = modalRoot.firstElementChild ? (modalRoot.firstElementChild.getAttribute('data-testid') || 'modal') : '';
+      animateSlides(modalRoot, modalKey !== '' && modalRoot._eipcsView === modalKey);
+      fadeOnlyOnEnter(modalRoot, modalKey);
 
       if (preserveCatalogSearch) {
         var searchInput = document.getElementById('editor-catalog-search');
@@ -37699,6 +38677,125 @@
       updateReviewErrorInPlace();
     }
 
+    // v2.2 (F1): render() reemplaza el innerHTML en cada cambio de estado; sin esto el fundido de
+    // entrada se repetía con cada clic o tecla. Solo se conserva cuando cambia la vista (pestaña o modal).
+    function fadeOnlyOnEnter(rootEl, viewKey) {
+      if (viewKey && rootEl._eipcsView === viewKey) {
+        var faded = rootEl.querySelectorAll('.animate-fade-in');
+        for (var fi = 0; fi < faded.length; fi++) faded[fi].classList.remove('animate-fade-in');
+      }
+      rootEl._eipcsView = viewKey;
+    }
+
+    // v2.2 (A3): los números marcados con data-count-key cuentan desde su valor anterior hasta el nuevo.
+    var countLast = {};
+    var countEls = {};
+    function countFormat(el) {
+      var fmt = el.getAttribute('data-count-fmt');
+      if (fmt === 'dec1') return typeof Formatters.formatDecimalES === 'function' ? function (n) { return Formatters.formatDecimalES(n, 1); } : null;
+      if (fmt === 'frac') {
+        var total = el.getAttribute('data-count-total');
+        return function (n) { return Math.round(n) + ' / ' + total; };
+      }
+      if ((fmt === 'cents' || fmt === 'cents-signed') && mods.Finance && typeof mods.Finance.formatCents === 'function') {
+        return function (n) {
+          var c = Math.round(n);
+          return (fmt === 'cents-signed' && c > 0 ? '+' : '') + mods.Finance.formatCents(c);
+        };
+      }
+      return null;
+    }
+    function animateCounters(rootEl) {
+      if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      var nodes = rootEl.querySelectorAll('[data-count-key]');
+      for (var ci = 0; ci < nodes.length; ci++) {
+        var el = nodes[ci];
+        var key = el.getAttribute('data-count-key');
+        var value = Number(el.getAttribute('data-count-value'));
+        var from = countLast[key];
+        // Si el número anterior seguía contando, se parte del valor que se veía (interrumpible).
+        var prevEl = countEls[key];
+        if (prevEl && prevEl !== el && prevEl._eipcsTween && prevEl._eipcsTween.active) {
+          from = prevEl._eipcsTween.current;
+          prevEl._eipcsTween.active = false;
+        }
+        countLast[key] = value;
+        countEls[key] = el;
+        var format = countFormat(el);
+        if (Motion && format && typeof from === 'number' && isFinite(value) && from !== value) {
+          Motion.tweenNumber(el, from, value, { format: format });
+        }
+      }
+    }
+
+    // v2.2 (A7): los iconos con data-morph-key animan su cambio de estado (el render los recrea).
+    var morphLast = {};
+    var MORPH_FRAMES = {
+      pop: function () { return [{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'none', opacity: 1 }]; },
+      turn: function (on) { return [{ transform: 'rotate(' + (on ? '-180deg' : '180deg') + ')' }, { transform: 'none' }]; }
+    };
+    function animateMorphs(rootEl, sameView) {
+      if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      var nodes = rootEl.querySelectorAll('[data-morph-key]');
+      var next = {};
+      var animate = sameView && Motion && !Motion.prefersReduced();
+      for (var mi = 0; mi < nodes.length; mi++) {
+        var el = nodes[mi];
+        var key = el.getAttribute('data-morph-key');
+        var st = el.getAttribute('data-morph-state');
+        var frames = MORPH_FRAMES[el.getAttribute('data-morph')];
+        next[key] = st;
+        if (animate && frames && morphLast[key] !== st && typeof el.animate === 'function') {
+          el.animate(frames(st === '1'), { duration: 200, easing: Motion.EASE_OUT });
+        }
+      }
+      morphLast = next;
+    }
+
+    // v2.2 (A9): el contenido con data-slide-key entra desde el lado hacia el que se navega.
+    // data-slide-wrap="<total>" indica navegación circular (de la última a la primera es «siguiente»).
+    function animateSlides(rootEl, sameView) {
+      if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+      var prevIdx = rootEl._eipcsSlides || {};
+      var nextIdx = {};
+      var nodes = rootEl.querySelectorAll('[data-slide-key]');
+      for (var si = 0; si < nodes.length; si++) {
+        var el = nodes[si];
+        var key = el.getAttribute('data-slide-key');
+        var idx = Number(el.getAttribute('data-slide-index'));
+        nextIdx[key] = idx;
+        var before = prevIdx[key];
+        if (!sameView || !Motion || typeof before !== 'number' || before === idx || !isFinite(idx) || typeof el.animate !== 'function') continue;
+        var dir = idx > before ? 1 : -1;
+        var wrap = Number(el.getAttribute('data-slide-wrap'));
+        if (wrap > 1) dir = ((idx - before + wrap) % wrap) <= wrap / 2 ? 1 : -1;
+        var frames = Motion.prefersReduced()
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [{ transform: 'translateX(' + (dir * 8) + '%)', opacity: 0 }, { transform: 'none', opacity: 1 }];
+        el.animate(frames, { duration: 250, easing: Motion.EASE_OUT });
+      }
+      rootEl._eipcsSlides = nextIdx;
+    }
+
+    // v2.2 (A2): un único indicador se desliza hasta la pestaña activa; el CSS anima su transform.
+    function positionNavIndicator() {
+      var nav = document.getElementById('main-nav');
+      var ind = document.getElementById('nav-indicator');
+      if (!nav || !ind) return;
+      var target = nav.querySelector('.tab-btn[aria-current="page"]');
+      var more = document.getElementById('btn-nav-more');
+      // En móvil las secciones secundarias están dentro de «Más»: el indicador marca ese botón.
+      if (more && more.offsetWidth > 0 && (!target || target.offsetWidth === 0 || target.hasAttribute('data-nav-secondary'))) {
+        target = more;
+      }
+      if (!target || target.offsetWidth === 0) return;
+      ind.style.transform = 'translateX(' + target.offsetLeft + 'px) scaleX(' + target.offsetWidth + ')';
+      if (nav.getAttribute('data-indicator') !== 'on') {
+        ind.getBoundingClientRect(); // fija la primera posición sin transición antes de activarla
+        nav.setAttribute('data-indicator', 'on');
+      }
+    }
+
     function render() {
       ensureCustomFoodsRegistered();
       var weekMetrics = computeMetrics();
@@ -37723,6 +38820,9 @@
       var selEnd = shouldRestoreFocus ? activeEl.selectionEnd : null;
 
       var deps = getDeps(activeShop);
+      // v2.2 (A10): las piezas con data-flip-key se deslizan a su nueva posición (ordenar, filtrar).
+      var sameView = container._eipcsView === state.activeTab;
+      var flipBefore = (Motion && sameView) ? Motion.snapshot(container, 'data-flip-key') : null;
 
       if (state.activeTab === 'semanal' && typeof RenderSemanal.renderTabSemanal === 'function') {
         container.innerHTML = RenderSemanal.renderTabSemanal(state, weekMetrics, deps);
@@ -37759,6 +38859,12 @@
           tabMod.afterRender(container, state, deps);
         }
       }
+      if (flipBefore) Motion.flip(container, 'data-flip-key', flipBefore);
+      markDndPicked(container);
+      animateSlides(container, sameView);
+      animateMorphs(container, sameView);
+      animateCounters(container);
+      fadeOnlyOnEnter(container, state.activeTab);
 
       if (shouldRestoreFocus) {
         var restored = document.getElementById(activeId);
@@ -39485,6 +40591,11 @@
         switchTab(nextTab, { top: 0, behavior: 'smooth' });
       });
     }
+    // v2.2 (A2): el ancho de los botones cambia con la ventana y al cargar la fuente.
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', positionNavIndicator);
+      window.addEventListener('load', positionNavIndicator);
+    }
 
     var btnNavMore = document.getElementById('btn-nav-more');
     if (btnNavMore) {
@@ -39650,10 +40761,24 @@
     // -------------------------------------------------------------------------
     var appContent = document.getElementById('app-content');
     if (appContent) {
+      // v2.2 (A11): el asa captura el puntero, así que move/up/cancel llegan aquí aunque salga de la fila.
+      appContent.addEventListener('pointerdown', dndPointerDown);
+      appContent.addEventListener('pointermove', dndPointerMove);
+      appContent.addEventListener('pointerup', dndPointerUp);
+      appContent.addEventListener('pointercancel', dndCancel);
+      appContent.addEventListener('lostpointercapture', dndCancel);
+      if (typeof document.addEventListener === 'function') {
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && dndDrag) dndCancel();
+        });
+      }
       appContent.addEventListener('click', function (e) {
         var btn = e.target.closest('[data-action]');
         if (!btn) return;
         var action = btn.dataset.action;
+        if (UNDOABLE_DELETES[action] && beginUndoableDelete(btn)) return;
+        if (action === 'dnd-pick') { handleDndPick(btn); return; }
+        dndPicked = null;
         if (routeFeatureEvent('click', btn, action)) return;
 
         if (action === 'go-tab') {
