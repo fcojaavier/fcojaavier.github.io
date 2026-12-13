@@ -108,7 +108,7 @@
       --ds-rule-strong: #4A453C;
       --ds-ink: #ECE6DA;
       --ds-ink2: #B5AC9C;
-      --ds-ink3: #8C8476;
+      --ds-ink3: #9E9688; /* v2.1: AA (>= 4.5:1) también sobre --ds-band2 y --ds-sel */
       --ds-accent: #739899;
       --ds-accent-text: #8FB3B4;
       --ds-accent-strong: #8FB3B4;
@@ -25104,7 +25104,7 @@
                 '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px] inline-block" style="background-color:var(--ds-fat)" aria-hidden="true"></span>Grasas</span>') +
           '</div>' +
 
-          '<div id="chart-container" class="relative w-full overflow-x-auto">' +
+          '<div id="chart-container" class="relative w-full overflow-x-auto" tabindex="0" role="region" aria-label="Gráfico de macros por día (desplazable)">' +
             (isKcalChart ? renderKcalSvgChart(days, target, ctx) : renderMacrosSvgChart(days, ctx)) +
             '<div id="chart-tooltip" class="hidden pointer-events-none absolute z-20 ds-band2 border border-[var(--ds-rule-strong)] ds-ink text-xs rounded-[8px] px-3 py-2.5 max-w-[240px]"></div>' +
           '</div>' +
@@ -25115,7 +25115,7 @@
             '<h2 class="ds-h2 m-0">Desglose Completo de Macros por Día</h2>' +
             '<span class="ds-meta">Objetivo diario: ' + escapeHtml(targetStr) + ' kcal</span>' +
           '</div>' +
-          '<div class="overflow-x-auto">' +
+          '<div class="overflow-x-auto" tabindex="0" role="region" aria-label="Desglose de macros por día (desplazable)">' +
             '<table class="w-full text-left border-collapse text-sm">' +
               '<thead>' +
                 '<tr class="ds-band2 ds-rule-b ds-label">' +
@@ -25580,7 +25580,7 @@
               statusButtonsHtml +
             '</div>' +
             '<div class="md:col-span-3">' +
-              '<select id="shop-section-select" class="w-full min-h-[44px] md:min-h-[36px] px-3 text-sm font-semibold ds-band2 ds-ink border border-[var(--ds-rule-strong)] rounded-[3px]">' +
+              '<select id="shop-section-select" aria-label="Filtrar por sección" class="w-full min-h-[44px] md:min-h-[36px] px-3 text-sm font-semibold ds-band2 ds-ink border border-[var(--ds-rule-strong)] rounded-[3px]">' +
                 sectionOptionsHtml +
               '</select>' +
             '</div>' +
@@ -28212,7 +28212,7 @@
         } else if (cell.inMonth) {
           cls += 'flex flex-col justify-between ds-band2 ds-ink hover:bg-[var(--ds-sel)]';
         } else {
-          cls += 'flex flex-col justify-between bg-transparent ds-ink3 opacity-45 hover:opacity-75';
+          cls += 'flex flex-col justify-between bg-transparent ds-ink3 hover:bg-[var(--ds-sel)]';
         }
 
         var inner;
@@ -30320,7 +30320,7 @@
           '<h3 class="ds-h2 m-0">Gastos por categoría</h3>' +
           '<span class="ds-label">Ordenado de mayor a menor</span>' +
         '</div>' +
-        '<div class="w-full overflow-x-auto">' +
+        '<div class="w-full overflow-x-auto" tabindex="0" role="region" aria-label="Gastos por categoría (desplazable)">' +
           '<svg data-testid="svg-fin-categories" viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[460px] h-auto select-none" role="img" aria-label="Gastos por categoría en barras horizontales">' +
             barsSvg +
           '</svg>' +
@@ -30484,7 +30484,7 @@
             '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px] inline-block" style="background-color:var(--ds-expense)" aria-hidden="true"></span>Gastos</span>' +
           '</div>' +
         '</div>' +
-        '<div class="w-full overflow-x-auto">' +
+        '<div class="w-full overflow-x-auto" tabindex="0" role="region" aria-label="Tendencia de ingresos y gastos (desplazable)">' +
           '<svg data-testid="svg-fin-trend" viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[540px] h-auto select-none" role="img" aria-label="Tendencia de ingresos y gastos de los últimos 12 meses">' +
             gridHtml +
             barsHtml +
@@ -30492,7 +30492,7 @@
         '</div>' +
         '<details data-testid="fin-trend-table-details" class="pt-1">' +
           '<summary class="cursor-pointer ds-label ds-accent-text select-none">Ver tabla de datos</summary>' +
-          '<div class="mt-2.5 overflow-x-auto">' +
+          '<div class="mt-2.5 overflow-x-auto" tabindex="0" role="region" aria-label="Tabla de ingresos y gastos (desplazable)">' +
             '<table class="w-full text-xs text-left border-collapse">' +
               '<thead>' +
                 '<tr class="ds-label">' +
