@@ -20052,7 +20052,11 @@
   const MAX_NOTE_LEN = 200;
   const MAX_CAT_LABEL_LEN = 40;
   const MAX_ID_LEN = 120;
-  const MAX_POCKETS = 12;
+  const MAX_POCKETS = 24;
+  const POCKETS_VERSION = 2;
+  const MAX_POCKET_MOVES = 10000;
+  const MAX_POCKET_ICON_CHARS = 60000;
+  const POCKET_ICON_REGEX = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
   const MAX_POCKET_TRANSFERS = 2000;
   const POCKET_ID_REGEX = /^[a-z0-9_-]{1,40}$/;
   const VALID_POCKET_MODES = new Set(['sweep', 'topup', 'accumulate']);
@@ -20300,14 +20304,7 @@
   }
 
   function createDefaultPocketsState() {
-    return {
-      startMonth: null,
-      list: DEFAULT_POCKETS.map(function (p) { return Object.assign({}, p); }),
-      schedule: [],
-      initialBalances: {},
-      overrides: {},
-      transfers: []
-    };
+    return { version: POCKETS_VERSION, list: [], moves: [], transfers: [] };
   }
 
   function createDefaultFinanceState() {
@@ -20348,11 +20345,60 @@
     return map;
   }
 
-  function sanitizePocketsState(rawPockets) {
-    if (!isPlainObject(rawPockets)) {
-      return createDefaultPocketsState();
+  function sanitizePocketTransfers(rawTransfers, pocketMap) {
+    // Transfers (max 2000, date valid, from !== to, both exist, amountCents > 0)
+    const transfers = [];
+    const seenTrIds = new Set();
+    if (Array.isArray(rawTransfers)) {
+      for (let i = 0; i < rawTransfers.length; i++) {
+        const rt = rawTransfers[i];
+        if (!isPlainObject(rt)) continue;
+        const date = typeof rt.date === 'string' ? rt.date.trim() : '';
+        if (!isValidIsoDate(date)) continue;
+        const fromId = typeof rt.fromPocketId === 'string' ? rt.fromPocketId.trim() : '';
+        const toId = typeof rt.toPocketId === 'string' ? rt.toPocketId.trim() : '';
+        if (!fromId || !toId || fromId === toId || !pocketMap[fromId] || !pocketMap[toId]) continue;
+        if (!isValidAmountCents(rt.amountCents)) continue;
+
+        let id = typeof rt.id === 'string' ? rt.id.trim().slice(0, MAX_ID_LEN) : '';
+        if (!id) {
+          id = 'tr-' + date + '-' + fromId + '-' + toId + '-' + rt.amountCents + '-' + i;
+        }
+        if (seenTrIds.has(id)) continue;
+        seenTrIds.add(id);
+
+        const note = typeof rt.note === 'string' ? rt.note.trim().slice(0, MAX_NOTE_LEN) : '';
+        const defaultIso = date + 'T00:00:00.000Z';
+        const rawCreated = typeof rt.createdAt === 'string' ? rt.createdAt.trim() : '';
+        const rawUpdated = typeof rt.updatedAt === 'string' ? rt.updatedAt.trim() : '';
+        const createdAt = rawCreated || rawUpdated || defaultIso;
+        const updatedAt = rawUpdated || createdAt;
+
+        transfers.push({
+          id: id,
+          date: date,
+          fromPocketId: fromId,
+          toPocketId: toId,
+          amountCents: rt.amountCents,
+          note: note,
+          createdAt: createdAt,
+          updatedAt: updatedAt
+        });
+      }
     }
 
+    transfers.sort(function (a, b) {
+      if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+      if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+      return 0;
+    });
+
+    return transfers.slice(0, MAX_POCKET_TRANSFERS);
+  }
+
+  // Formato anterior a v2.5 (objetivos mensuales); solo se usa para migrar.
+  function sanitizeLegacyPockets(rawPockets) {
     const startMonth = isValidYearMonth(rawPockets.startMonth) ? rawPockets.startMonth.trim() : null;
 
     // 1. Pockets list (max 12, deterministic id pk_<slug> if missing, valid mode, valid sweepTo)
@@ -20488,65 +20534,13 @@
       }
     }
 
-    // 5. Transfers (max 2000, date valid, from !== to, both exist, amountCents > 0)
-    const transfers = [];
-    const seenTrIds = new Set();
-    if (Array.isArray(rawPockets.transfers)) {
-      for (let i = 0; i < rawPockets.transfers.length; i++) {
-        const rt = rawPockets.transfers[i];
-        if (!isPlainObject(rt)) continue;
-        const date = typeof rt.date === 'string' ? rt.date.trim() : '';
-        if (!isValidIsoDate(date)) continue;
-        const fromId = typeof rt.fromPocketId === 'string' ? rt.fromPocketId.trim() : '';
-        const toId = typeof rt.toPocketId === 'string' ? rt.toPocketId.trim() : '';
-        if (!fromId || !toId || fromId === toId || !pocketMap[fromId] || !pocketMap[toId]) continue;
-        if (!isValidAmountCents(rt.amountCents)) continue;
-
-        let id = typeof rt.id === 'string' ? rt.id.trim().slice(0, MAX_ID_LEN) : '';
-        if (!id) {
-          id = 'tr-' + date + '-' + fromId + '-' + toId + '-' + rt.amountCents + '-' + i;
-        }
-        if (seenTrIds.has(id)) continue;
-        seenTrIds.add(id);
-
-        const note = typeof rt.note === 'string' ? rt.note.trim().slice(0, MAX_NOTE_LEN) : '';
-        const defaultIso = date + 'T00:00:00.000Z';
-        const rawCreated = typeof rt.createdAt === 'string' ? rt.createdAt.trim() : '';
-        const rawUpdated = typeof rt.updatedAt === 'string' ? rt.updatedAt.trim() : '';
-        const createdAt = rawCreated || rawUpdated || defaultIso;
-        const updatedAt = rawUpdated || createdAt;
-
-        transfers.push({
-          id: id,
-          date: date,
-          fromPocketId: fromId,
-          toPocketId: toId,
-          amountCents: rt.amountCents,
-          note: note,
-          createdAt: createdAt,
-          updatedAt: updatedAt
-        });
-      }
-    }
-
-    transfers.sort(function (a, b) {
-      if (a.date !== b.date) return a.date > b.date ? -1 : 1;
-      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
-      if (a.id !== b.id) return a.id < b.id ? -1 : 1;
-      return 0;
-    });
-
-    const trimmedTransfers = transfers.length > MAX_POCKET_TRANSFERS
-      ? transfers.slice(0, MAX_POCKET_TRANSFERS)
-      : transfers;
-
     return {
       startMonth: startMonth,
       list: list,
       schedule: schedule,
       initialBalances: initialBalances,
       overrides: overrides,
-      transfers: trimmedTransfers
+      transfers: sanitizePocketTransfers(rawPockets.transfers, pocketMap)
     };
   }
 
@@ -20558,7 +20552,10 @@
     const viewMonth = isValidYearMonth(raw.viewMonth) ? raw.viewMonth.trim() : null;
 
     // 0. Pockets (sanitized first so transactions can validate pocketId against pocketMap)
-    const pockets = sanitizePocketsState(raw.pockets);
+    const isLegacy = isPlainObject(raw.pockets) && raw.pockets.version !== POCKETS_VERSION;
+    let pockets = isLegacy
+      ? sanitizeLegacyPockets(raw.pockets)
+      : (isPlainObject(raw.pockets) ? sanitizePocketsV2(raw.pockets) : createDefaultPocketsState());
     const pocketMap = buildPocketMap(pockets.list);
 
     // 1. Custom categories (deterministic, deduplicated, max 30, never overriding defaults)
@@ -20666,6 +20663,8 @@
     const trimmedTransactions = transactions.length > MAX_TRANSACTIONS
       ? transactions.slice(0, MAX_TRANSACTIONS)
       : transactions;
+
+    if (isLegacy) pockets = migrateLegacyPockets(pockets, trimmedTransactions);
 
     // 3. Budgets (only valid gasto categories, integer cents > 0)
     const budgets = {};
@@ -20931,381 +20930,306 @@
     });
   }
 
-  // ===========================================================================
-  // Pockets API (v1.5)
-  // ===========================================================================
+  // ---------------------------------------------------------------------------
+  // Pockets API (v2.5): cantidad inicial + movimientos manuales.
+  //   saldo = initialCents + moves (aportaciones/salidas) + ingresos − gastos ± traspasos
+  // Los gastos de un pocket son transacciones normales con pocketId (cuentan en el mes);
+  // las aportaciones viven en pockets.moves y no inflan los ingresos.
+  // ---------------------------------------------------------------------------
 
-  function clonePockets(pockets) {
-    const overridesCopy = {};
-    const oKeys = Object.keys(pockets.overrides);
-    for (let i = 0; i < oKeys.length; i++) {
-      overridesCopy[oKeys[i]] = Object.assign({}, pockets.overrides[oKeys[i]]);
-    }
-    return {
-      startMonth: pockets.startMonth,
-      list: pockets.list.map(function (p) { return Object.assign({}, p); }),
-      schedule: pockets.schedule.map(function (s) {
-        return { fromMonth: s.fromMonth, amounts: Object.assign({}, s.amounts) };
-      }),
-      initialBalances: Object.assign({}, pockets.initialBalances),
-      overrides: overridesCopy,
-      transfers: pockets.transfers.map(function (t) { return Object.assign({}, t); })
-    };
+  function sanitizePocketIcon(raw) {
+    if (typeof raw !== 'string' || raw.length > MAX_POCKET_ICON_CHARS) return null;
+    return POCKET_ICON_REGEX.test(raw) ? raw : null;
   }
 
-  function resolveScheduleAmountsAt(pockets, month) {
-    const out = {};
-    for (let i = 0; i < pockets.list.length; i++) {
-      out[pockets.list[i].id] = 0;
+  function isValidSignedCents(v) {
+    return Number.isInteger(v) && Math.abs(v) <= MAX_AMOUNT_CENTS;
+  }
+
+  function sanitizePocketsV2(raw) {
+    const list = [];
+    const seen = new Set();
+    const rawList = Array.isArray(raw.list) ? raw.list : [];
+    for (let i = 0; i < rawList.length && list.length < MAX_POCKETS; i++) {
+      const p = rawList[i];
+      if (!isPlainObject(p)) continue;
+      const label = typeof p.label === 'string' ? p.label.trim().slice(0, MAX_CAT_LABEL_LEN) : '';
+      const id = typeof p.id === 'string' ? p.id.trim() : '';
+      if (!label || !POCKET_ID_REGEX.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const slot = Number(p.colorSlot);
+      list.push({
+        id: id,
+        label: label,
+        colorSlot: (Number.isInteger(slot) && slot >= 1 && slot <= 8) ? slot : ((list.length % 8) + 1),
+        initialCents: isValidSignedCents(p.initialCents) ? p.initialCents : 0,
+        icon: sanitizePocketIcon(p.icon),
+        countFrom: isValidIsoDate(p.countFrom) ? p.countFrom.trim() : null
+      });
     }
-    if (!isValidYearMonth(month)) return out;
-    const m = month.trim();
-    let active = null;
-    for (let i = 0; i < pockets.schedule.length; i++) {
-      if (pockets.schedule[i].fromMonth <= m) {
-        active = pockets.schedule[i];
-      } else {
-        break;
-      }
+    const map = buildPocketMap(list);
+
+    const moves = [];
+    const seenMoves = new Set();
+    const rawMoves = Array.isArray(raw.moves) ? raw.moves : [];
+    for (let i = 0; i < rawMoves.length && moves.length < MAX_POCKET_MOVES; i++) {
+      const m = rawMoves[i];
+      if (!isPlainObject(m) || !map[m.pocketId]) continue;
+      if (!isValidIsoDate(m.date) || !isValidSignedCents(m.amountCents) || m.amountCents === 0) continue;
+      const id = typeof m.id === 'string' && m.id.trim()
+        ? m.id.trim().slice(0, MAX_ID_LEN)
+        : ('pm-' + m.date + '-' + m.pocketId + '-' + i);
+      if (seenMoves.has(id)) continue;
+      seenMoves.add(id);
+      moves.push({
+        id: id,
+        pocketId: m.pocketId,
+        date: m.date.trim(),
+        amountCents: m.amountCents,
+        note: typeof m.note === 'string' ? m.note.trim().slice(0, MAX_NOTE_LEN) : '',
+        createdAt: typeof m.createdAt === 'string' && m.createdAt.trim() ? m.createdAt.trim() : (m.date.trim() + 'T00:00:00.000Z')
+      });
     }
-    if (active) {
-      for (let i = 0; i < pockets.list.length; i++) {
-        const pid = pockets.list[i].id;
-        if (Object.prototype.hasOwnProperty.call(active.amounts, pid)) {
-          out[pid] = active.amounts[pid];
-        }
-      }
-    }
+
+    const out = {
+      version: POCKETS_VERSION,
+      list: list,
+      moves: moves,
+      transfers: sanitizePocketTransfers(raw.transfers, map)
+    };
+    if (isPlainObject(raw.legacy)) out.legacy = raw.legacy;
     return out;
   }
 
-  function getPocketAmounts(fs, month) {
-    const base = sanitizeFinanceState(fs);
-    const targetMonth = isValidYearMonth(month)
-      ? month.trim()
-      : (base.viewMonth || base.pockets.startMonth || toLocalIsoDate(new Date()).slice(0, 7));
-    return resolveScheduleAmountsAt(base.pockets, targetMonth);
+  // Convierte los pockets antiguos (objetivos mensuales) al modelo nuevo sin alterar el saldo:
+  // cada aportación mensual y cada barrido de sobrante pasa a ser un movimiento con fecha.
+  function migrateLegacyPockets(legacy, transactions) {
+    if (!legacy.startMonth) {
+      const used = new Set();
+      for (let i = 0; i < transactions.length; i++) {
+        if (transactions[i].pocketId) used.add(transactions[i].pocketId);
+      }
+      return sanitizePocketsV2({ list: legacy.list.filter(function (p) { return used.has(p.id); }) });
+    }
+
+    const currentMonth = toLocalIsoDate(new Date()).slice(0, 7);
+    const labels = buildPocketMap(legacy.list);
+    const moves = [];
+    const transfers = legacy.transfers.slice();
+    let month = legacy.startMonth;
+    while (month && month <= currentMonth) {
+      const next = shiftMonth(month, 1);
+      const rows = computeLegacyLedger(legacy, transactions, month).pockets;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (r.contributionCents !== 0) {
+          moves.push({
+            id: 'pm-mig-' + month + '-' + r.id,
+            pocketId: r.id,
+            date: month + '-01',
+            amountCents: r.contributionCents,
+            note: 'Aportación mensual'
+          });
+        }
+        if (r.mode === 'sweep' && r.sweepTo && labels[r.sweepTo] && r.closingCents !== 0 && next && next <= currentMonth) {
+          const surplus = r.closingCents > 0;
+          transfers.push({
+            id: 'tr-mig-' + month + '-' + r.id,
+            date: next + '-01',
+            fromPocketId: surplus ? r.id : r.sweepTo,
+            toPocketId: surplus ? r.sweepTo : r.id,
+            amountCents: Math.abs(r.closingCents),
+            note: surplus ? 'Sobrante del mes anterior' : 'Descubierto del mes anterior'
+          });
+        }
+      }
+      month = next;
+    }
+
+    return sanitizePocketsV2({
+      list: legacy.list.map(function (p) {
+        return {
+          id: p.id,
+          label: p.label,
+          colorSlot: p.colorSlot,
+          initialCents: legacy.initialBalances[p.id] || 0,
+          countFrom: legacy.startMonth + '-01'
+        };
+      }),
+      moves: moves,
+      transfers: transfers,
+      // Copia de la configuración anterior, por si hiciera falta consultarla.
+      legacy: {
+        startMonth: legacy.startMonth,
+        list: legacy.list,
+        schedule: legacy.schedule,
+        initialBalances: legacy.initialBalances,
+        overrides: legacy.overrides
+      }
+    });
   }
 
-  function upsertScheduleEntry(schedule, fromMonth, amounts) {
-    const next = schedule.map(function (s) {
-      return { fromMonth: s.fromMonth, amounts: Object.assign({}, s.amounts) };
-    });
-    const idx = next.findIndex(function (s) { return s.fromMonth === fromMonth; });
-    const entry = { fromMonth: fromMonth, amounts: Object.assign({}, amounts) };
-    if (idx !== -1) {
-      next[idx] = entry;
-    } else {
-      next.push(entry);
-    }
-    next.sort(function (a, b) {
-      return a.fromMonth < b.fromMonth ? -1 : (a.fromMonth > b.fromMonth ? 1 : 0);
-    });
-    return next;
-  }
-
-  function setupPockets(fs, config) {
-    const base = sanitizeFinanceState(fs);
-    if (!isPlainObject(config)) {
-      throw new Error('La configuración de pockets no es válida.');
-    }
-
-    const startMonth = typeof config.startMonth === 'string' ? config.startMonth.trim() : '';
-    if (!isValidYearMonth(startMonth)) {
-      throw new Error('El mes de inicio de los pockets no es válido (usa formato AAAA-MM).');
-    }
-
-    const nextPockets = clonePockets(base.pockets);
-    const pocketMap = buildPocketMap(nextPockets.list);
-
-    const cleanAmounts = {};
-    for (let i = 0; i < nextPockets.list.length; i++) {
-      cleanAmounts[nextPockets.list[i].id] = 0;
-    }
-    if (config.amounts !== undefined && config.amounts !== null) {
-      if (!isPlainObject(config.amounts)) {
-        throw new Error('Los importes mensuales de los pockets no son válidos.');
-      }
-      const aKeys = Object.keys(config.amounts);
-      for (let i = 0; i < aKeys.length; i++) {
-        const pid = aKeys[i];
-        if (!pocketMap[pid]) {
-          throw new Error('El pocket «' + pid + '» no existe.');
-        }
-        const val = config.amounts[pid];
-        if (!isValidNonNegCents(val)) {
-          throw new Error('El importe del pocket «' + pocketMap[pid].label + '» debe ser un entero mayor o igual que 0.');
-        }
-        cleanAmounts[pid] = val;
-      }
-    }
-
-    const cleanInitial = {};
-    if (config.initialBalances !== undefined && config.initialBalances !== null) {
-      if (!isPlainObject(config.initialBalances)) {
-        throw new Error('Los saldos iniciales de los pockets no son válidos.');
-      }
-      const bKeys = Object.keys(config.initialBalances);
-      for (let i = 0; i < bKeys.length; i++) {
-        const pid = bKeys[i];
-        if (!pocketMap[pid]) {
-          throw new Error('El pocket «' + pid + '» no existe.');
-        }
-        const val = config.initialBalances[pid];
-        if (!isValidSignedCents(val)) {
-          throw new Error('El saldo inicial del pocket «' + pocketMap[pid].label + '» debe ser un entero en céntimos.');
-        }
-        cleanInitial[pid] = val;
-      }
-    }
-
-    nextPockets.startMonth = startMonth;
-    nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, startMonth, cleanAmounts);
-    nextPockets.initialBalances = cleanInitial;
-
+  function withPockets(base, patch, transactions) {
     return sanitizeFinanceState({
-      transactions: base.transactions,
+      transactions: transactions || base.transactions,
       budgets: base.budgets,
       customCategories: base.customCategories,
       viewMonth: base.viewMonth,
-      pockets: nextPockets
+      pockets: Object.assign({}, base.pockets, patch)
     });
   }
 
-  function upsertPocket(fs, input, effectiveMonth) {
+  function requirePocket(base, id) {
+    const pocket = buildPocketMap(base.pockets.list)[typeof id === 'string' ? id.trim() : ''];
+    if (!pocket) throw new Error('El pocket indicado no existe.');
+    return pocket;
+  }
+
+  function makePocketRecordId(prefix) {
+    return prefix + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  // Crea (sin id) o edita (con id) un pocket: nombre, cantidad inicial e icono.
+  function savePocket(fs, input) {
     const base = sanitizeFinanceState(fs);
-    if (!isPlainObject(input)) {
-      throw new Error('Los datos del pocket no son válidos.');
+    const data = isPlainObject(input) ? input : {};
+    const label = typeof data.label === 'string' ? data.label.trim().slice(0, MAX_CAT_LABEL_LEN) : '';
+    if (!label) throw new Error('Escribe un nombre para el pocket.');
+    if (!isValidSignedCents(data.initialCents)) throw new Error('La cantidad inicial no es válida.');
+    if (data.icon && !sanitizePocketIcon(data.icon)) throw new Error('La imagen del icono no es válida.');
+
+    const existing = data.id ? requirePocket(base, data.id) : null;
+    const norm = normalizeText(label);
+    if (base.pockets.list.some(function (p) { return (!existing || p.id !== existing.id) && normalizeText(p.label) === norm; })) {
+      throw new Error('Ya existe un pocket con ese nombre.');
     }
+    const fields = { label: label, initialCents: data.initialCents, icon: data.icon || null };
 
-    const label = typeof input.label === 'string' ? input.label.trim().slice(0, MAX_CAT_LABEL_LEN) : '';
-    if (!label) {
-      throw new Error('Escribe un nombre para el pocket.');
-    }
-
-    const mode = (typeof input.mode === 'string' && VALID_POCKET_MODES.has(input.mode)) ? input.mode : null;
-    if (!mode) {
-      throw new Error('El modo del pocket debe ser «topup», «accumulate» o «sweep».');
-    }
-
-    const nextPockets = clonePockets(base.pockets);
-    const pocketMap = buildPocketMap(nextPockets.list);
-
-    const rawId = typeof input.id === 'string' ? input.id.trim() : '';
-    const existingIdx = rawId ? nextPockets.list.findIndex(function (p) { return p.id === rawId; }) : -1;
-    const isEditing = existingIdx !== -1;
-
-    let id;
-    if (isEditing) {
-      id = rawId;
-    } else {
-      if (nextPockets.list.length >= MAX_POCKETS) {
-        throw new Error('Has alcanzado el máximo de 12 pockets.');
-      }
-      if (rawId) {
-        if (!POCKET_ID_REGEX.test(rawId)) {
-          throw new Error('El identificador del pocket no es válido.');
-        }
-        if (pocketMap[rawId]) {
-          throw new Error('Ya existe un pocket con ese identificador.');
-        }
-        id = rawId;
-      } else {
-        const baseId = ('pk_' + slugifyPocket(label)).slice(0, 40);
-        id = baseId;
-        let suffix = 2;
-        while (pocketMap[id]) {
-          const suf = '_' + suffix;
-          id = baseId.slice(0, 40 - suf.length) + suf;
-          suffix++;
-        }
-      }
-    }
-
-    let colorSlot;
-    if (input.colorSlot !== undefined && input.colorSlot !== null && input.colorSlot !== '') {
-      const rawSlot = Number(input.colorSlot);
-      if (!Number.isInteger(rawSlot) || rawSlot < 1 || rawSlot > 8) {
-        throw new Error('Selecciona un color válido (1–8) para el pocket.');
-      }
-      colorSlot = rawSlot;
-    } else if (isEditing) {
-      colorSlot = nextPockets.list[existingIdx].colorSlot;
-    } else {
-      colorSlot = (nextPockets.list.length % 8) + 1;
-    }
-
-    let sweepTo = null;
-    if (mode === 'sweep') {
-      const rawTarget = typeof input.sweepTo === 'string' ? input.sweepTo.trim() : '';
-      const target = rawTarget ? pocketMap[rawTarget] : null;
-      if (!target || target.id === id || target.mode === 'sweep') {
-        throw new Error('Un pocket de traspaso debe apuntar a otro pocket existente que no sea de traspaso.');
-      }
-      // Also prevent changing an existing sweep target into a sweep pocket
-      const isTargetedByOther = nextPockets.list.some(function (p) {
-        return p.id !== id && p.sweepTo === id;
+    if (existing) {
+      return withPockets(base, {
+        list: base.pockets.list.map(function (p) { return p.id === existing.id ? Object.assign({}, p, fields) : p; })
       });
-      if (isTargetedByOther) {
-        throw new Error('Este pocket es destino de traspaso de otro pocket y no puede cambiar a modo «sweep».');
-      }
-      sweepTo = target.id;
     }
-
-    const record = {
-      id: id,
-      label: label,
-      colorSlot: colorSlot,
-      mode: mode,
-      sweepTo: sweepTo
-    };
-
-    if (isEditing) {
-      nextPockets.list[existingIdx] = record;
-    } else {
-      nextPockets.list.push(record);
+    if (base.pockets.list.length >= MAX_POCKETS) {
+      throw new Error('Has alcanzado el máximo de ' + MAX_POCKETS + ' pockets.');
     }
-
-    if (input.amountCents !== undefined && input.amountCents !== null) {
-      if (!isValidNonNegCents(input.amountCents)) {
-        throw new Error('El importe mensual del pocket debe ser un entero mayor o igual que 0.');
-      }
-      const effMonth = isValidYearMonth(effectiveMonth)
-        ? effectiveMonth.trim()
-        : (nextPockets.startMonth || base.viewMonth || '');
-      if (!isValidYearMonth(effMonth)) {
-        throw new Error('Indica un mes efectivo válido (AAAA-MM) para el importe del pocket.');
-      }
-      const currentAmounts = resolveScheduleAmountsAt(nextPockets, effMonth);
-      currentAmounts[id] = input.amountCents;
-      nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, effMonth, currentAmounts);
+    const usedSlots = base.pockets.list.map(function (p) { return p.colorSlot; });
+    let slot = (base.pockets.list.length % 8) + 1;
+    for (let s = 1; s <= 8; s++) {
+      if (usedSlots.indexOf(s) === -1) { slot = s; break; }
     }
-
-    return sanitizeFinanceState({
-      transactions: base.transactions,
-      budgets: base.budgets,
-      customCategories: base.customCategories,
-      viewMonth: base.viewMonth,
-      pockets: nextPockets
+    return withPockets(base, {
+      list: base.pockets.list.concat([Object.assign({ id: makePocketRecordId('pk_'), colorSlot: slot, countFrom: null }, fields)])
     });
   }
 
-  function setPocketAmounts(fs, effectiveMonth, amountsMap) {
-    const base = sanitizeFinanceState(fs);
-    const effMonth = typeof effectiveMonth === 'string' ? effectiveMonth.trim() : '';
-    if (!isValidYearMonth(effMonth)) {
-      throw new Error('El mes efectivo no es válido (usa formato AAAA-MM).');
-    }
-    if (!isPlainObject(amountsMap)) {
-      throw new Error('Los importes de pockets no son válidos.');
-    }
-
-    const nextPockets = clonePockets(base.pockets);
-    const pocketMap = buildPocketMap(nextPockets.list);
-    const merged = resolveScheduleAmountsAt(nextPockets, effMonth);
-
-    const keys = Object.keys(amountsMap);
-    for (let i = 0; i < keys.length; i++) {
-      const pid = keys[i];
-      if (!pocketMap[pid]) {
-        throw new Error('El pocket «' + pid + '» no existe.');
-      }
-      const val = amountsMap[pid];
-      if (!isValidNonNegCents(val)) {
-        throw new Error('El importe del pocket «' + pocketMap[pid].label + '» debe ser un entero mayor o igual que 0.');
-      }
-      merged[pid] = val;
-    }
-
-    nextPockets.schedule = upsertScheduleEntry(nextPockets.schedule, effMonth, merged);
-
-    return sanitizeFinanceState({
-      transactions: base.transactions,
-      budgets: base.budgets,
-      customCategories: base.customCategories,
-      viewMonth: base.viewMonth,
-      pockets: nextPockets
-    });
-  }
-
+  // Borra el pocket y sus aportaciones. Sus gastos siguen en los movimientos del mes (sin pocket)
+  // y los traspasos con otros pockets se conservan en el otro lado para no cambiar su saldo.
   function deletePocket(fs, id) {
     const base = sanitizeFinanceState(fs);
-    const targetId = typeof id === 'string' ? id.trim() : '';
-    const pocketMap = buildPocketMap(base.pockets.list);
-    if (!targetId || !pocketMap[targetId]) {
-      throw new Error('El pocket indicado no existe.');
-    }
+    const pocket = requirePocket(base, id);
+    const moves = base.pockets.moves.filter(function (m) { return m.pocketId !== pocket.id; });
+    const transfers = [];
+    base.pockets.transfers.forEach(function (t) {
+      if (t.fromPocketId !== pocket.id && t.toPocketId !== pocket.id) { transfers.push(t); return; }
+      const incoming = t.fromPocketId === pocket.id;
+      moves.push({
+        id: 'pm-' + t.id,
+        pocketId: incoming ? t.toPocketId : t.fromPocketId,
+        date: t.date,
+        amountCents: incoming ? t.amountCents : -t.amountCents,
+        note: (incoming ? 'Traspaso desde ' : 'Traspaso a ') + pocket.label,
+        createdAt: t.createdAt
+      });
+    });
+    const transactions = base.transactions.map(function (tx) {
+      return tx.pocketId === pocket.id ? Object.assign({}, tx, { pocketId: null }) : tx;
+    });
+    return withPockets(base, {
+      list: base.pockets.list.filter(function (p) { return p.id !== pocket.id; }),
+      moves: moves,
+      transfers: transfers
+    }, transactions);
+  }
 
-    if (base.transactions.some(function (t) { return t.pocketId === targetId; })) {
-      throw new Error('No se puede borrar el pocket porque tiene movimientos asociados.');
-    }
-    if (base.pockets.transfers.some(function (tr) { return tr.fromPocketId === targetId || tr.toPocketId === targetId; })) {
-      throw new Error('No se puede borrar el pocket porque tiene transferencias asociadas.');
-    }
-    if (base.pockets.list.some(function (p) { return p.id !== targetId && p.sweepTo === targetId; })) {
-      throw new Error('No se puede borrar el pocket porque es el destino de traspaso de otro pocket.');
-    }
+  // kind: 'aportacion' | 'gasto'
+  function addPocketMovement(fs, input, nowIso) {
+    const base = sanitizeFinanceState(fs);
+    const data = isPlainObject(input) ? input : {};
+    const pocket = requirePocket(base, data.pocketId);
+    const note = typeof data.note === 'string' ? data.note.trim().slice(0, MAX_NOTE_LEN) : '';
+    if (!note) throw new Error('Escribe un concepto.');
+    if (!isValidAmountCents(data.amountCents)) throw new Error('Introduce una cantidad válida mayor que cero (p. ej. 42,50).');
+    if (!isValidIsoDate(data.date)) throw new Error('La fecha del movimiento no es válida.');
 
-    const nextPockets = clonePockets(base.pockets);
-    nextPockets.list = nextPockets.list.filter(function (p) { return p.id !== targetId; });
-    for (let i = 0; i < nextPockets.schedule.length; i++) {
-      delete nextPockets.schedule[i].amounts[targetId];
+    if (data.kind === 'gasto') {
+      return upsertTransaction(base, {
+        date: data.date,
+        type: 'gasto',
+        amountCents: data.amountCents,
+        categoryId: fallbackCategoryId('gasto'),
+        pocketId: pocket.id,
+        note: note,
+        recurring: false
+      }, nowIso);
     }
-    const oKeys = Object.keys(nextPockets.overrides);
-    for (let i = 0; i < oKeys.length; i++) {
-      delete nextPockets.overrides[oKeys[i]][targetId];
-      if (Object.keys(nextPockets.overrides[oKeys[i]]).length === 0) {
-        delete nextPockets.overrides[oKeys[i]];
-      }
-    }
-    delete nextPockets.initialBalances[targetId];
-
-    return sanitizeFinanceState({
-      transactions: base.transactions,
-      budgets: base.budgets,
-      customCategories: base.customCategories,
-      viewMonth: base.viewMonth,
-      pockets: nextPockets
+    if (base.pockets.moves.length >= MAX_POCKET_MOVES) throw new Error('Has alcanzado el máximo de aportaciones.');
+    return withPockets(base, {
+      moves: base.pockets.moves.concat([{
+        id: makePocketRecordId('pm-'),
+        pocketId: pocket.id,
+        date: data.date,
+        amountCents: data.amountCents,
+        note: note,
+        createdAt: nowIso
+      }])
     });
   }
 
-  function setPocketOverride(fs, monthArg, pocketId, centsOrNull) {
+  function deletePocketMovement(fs, source, id) {
     const base = sanitizeFinanceState(fs);
-    const month = typeof monthArg === 'string' ? monthArg.trim() : '';
-    if (!isValidYearMonth(month)) {
-      throw new Error('El mes del ajuste no es válido (usa formato AAAA-MM).');
-    }
-    const pid = typeof pocketId === 'string' ? pocketId.trim() : '';
-    const pocketMap = buildPocketMap(base.pockets.list);
-    if (!pid || !pocketMap[pid]) {
-      throw new Error('El pocket seleccionado no existe.');
-    }
+    if (source === 'tx') return deleteTransaction(base, id);
+    if (source === 'transfer') return deletePocketTransfer(base, id);
+    return withPockets(base, { moves: base.pockets.moves.filter(function (m) { return m.id !== id; }) });
+  }
 
-    const nextPockets = clonePockets(base.pockets);
-    if (centsOrNull === null || centsOrNull === undefined || centsOrNull === '') {
-      if (nextPockets.overrides[month]) {
-        delete nextPockets.overrides[month][pid];
-        if (Object.keys(nextPockets.overrides[month]).length === 0) {
-          delete nextPockets.overrides[month];
-        }
-      }
-    } else {
-      if (!isValidNonNegCents(centsOrNull)) {
-        throw new Error('El importe del ajuste debe ser un entero mayor o igual que 0.');
-      }
-      if (!nextPockets.overrides[month]) {
-        nextPockets.overrides[month] = {};
-      }
-      nextPockets.overrides[month][pid] = centsOrNull;
-    }
-
-    return sanitizeFinanceState({
-      transactions: base.transactions,
-      budgets: base.budgets,
-      customCategories: base.customCategories,
-      viewMonth: base.viewMonth,
-      pockets: nextPockets
+  // Vista de cada pocket: saldo actual e historial (más reciente primero).
+  function getPocketsOverview(fs) {
+    const base = sanitizeFinanceState(fs);
+    const map = Object.create(null);
+    const views = base.pockets.list.map(function (p) {
+      const v = Object.assign({}, p, { balanceCents: p.initialCents, entries: [] });
+      map[p.id] = v;
+      return v;
     });
+    function push(pid, source, rec, cents, concept) {
+      const v = map[pid];
+      if (!v || (v.countFrom && rec.date < v.countFrom)) return;
+      v.balanceCents += cents;
+      v.entries.push({ source: source, id: rec.id, date: rec.date, createdAt: rec.createdAt, amountCents: cents, concept: concept });
+    }
+    const catMap = buildCategoryMap(base.customCategories);
+    base.transactions.forEach(function (tx) {
+      if (!tx.pocketId) return;
+      const cat = catMap[tx.categoryId];
+      push(tx.pocketId, 'tx', tx, tx.type === 'gasto' ? -tx.amountCents : tx.amountCents, tx.note || (cat ? cat.label : 'Movimiento'));
+    });
+    base.pockets.moves.forEach(function (m) {
+      push(m.pocketId, 'move', m, m.amountCents, m.note || 'Aportación');
+    });
+    base.pockets.transfers.forEach(function (t) {
+      const extra = t.note ? ' · ' + t.note : '';
+      push(t.fromPocketId, 'transfer', t, -t.amountCents, 'Traspaso a ' + map[t.toPocketId].label + extra);
+      push(t.toPocketId, 'transfer', t, t.amountCents, 'Traspaso desde ' + map[t.fromPocketId].label + extra);
+    });
+    views.forEach(function (v) {
+      v.entries.sort(function (a, b) {
+        if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+        if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+        return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+      });
+    });
+    return views;
   }
 
   function upsertPocketTransfer(fs, input, nowIso) {
@@ -21338,7 +21262,7 @@
     const note = typeof input.note === 'string' ? input.note.trim().slice(0, MAX_NOTE_LEN) : '';
     const ts = (typeof nowIso === 'string' && nowIso.trim()) ? nowIso.trim() : new Date().toISOString();
 
-    const nextPockets = clonePockets(base.pockets);
+    const nextPockets = Object.assign({}, base.pockets, { transfers: base.pockets.transfers.slice() });
     const rawId = typeof input.id === 'string' ? input.id.trim().slice(0, MAX_ID_LEN) : '';
     const existingIdx = rawId ? nextPockets.transfers.findIndex(function (t) { return t.id === rawId; }) : -1;
     const existing = existingIdx !== -1 ? nextPockets.transfers[existingIdx] : null;
@@ -21373,7 +21297,7 @@
   function deletePocketTransfer(fs, id) {
     const base = sanitizeFinanceState(fs);
     const targetId = typeof id === 'string' ? id.trim() : '';
-    const nextPockets = clonePockets(base.pockets);
+    const nextPockets = Object.assign({}, base.pockets, { transfers: base.pockets.transfers.slice() });
     nextPockets.transfers = nextPockets.transfers.filter(function (t) { return t.id !== targetId; });
 
     return sanitizeFinanceState({
@@ -21385,38 +21309,12 @@
     });
   }
 
-  function getPocketsLedger(fs, monthArg, todayIso) {
-    const base = sanitizeFinanceState(fs);
-    const today = isValidIsoDate(todayIso) ? todayIso.trim() : toLocalIsoDate(new Date());
-    const todayMonth = today ? today.slice(0, 7) : '';
-    const month = isValidYearMonth(monthArg) ? monthArg.trim() : (base.viewMonth || todayMonth);
-    const pockets = base.pockets;
+  // Cálculo mensual del sistema anterior a v2.5; solo lo usa migrateLegacyPockets.
+  function computeLegacyLedger(pockets, txs, month) {
     const startMonth = pockets.startMonth;
-    const isCurrentMonth = Boolean(todayMonth && month === todayMonth);
-
-    if (!startMonth || !isValidYearMonth(month) || month < startMonth) {
-      return {
-        month: month,
-        started: false,
-        startMonth: startMonth,
-        isCurrentMonth: isCurrentMonth,
-        pockets: [],
-        totals: {
-          distributableIncomeCents: 0,
-          contributionsCents: 0,
-          unassignedCents: 0,
-          spentCents: 0,
-          unpocketedExpenseCents: 0,
-          closingCents: 0,
-          sweepCents: 0,
-          nextContributionsCents: 0
-        }
-      };
-    }
 
     // Single-pass aggregation of transactions and transfers grouped by YYYY-MM
     const txByMonth = Object.create(null);
-    const txs = base.transactions;
     for (let i = 0; i < txs.length; i++) {
       const tx = txs[i];
       const ym = tx.date.slice(0, 7);
@@ -21494,11 +21392,6 @@
       const isTarget = curMonth === month;
       const rowScratch = isTarget ? new Array(list.length) : null;
 
-      let totalContributions = 0;
-      let totalSpent = 0;
-      let totalClosing = 0;
-      let totalSweep = 0;
-
       for (let i = 0; i < list.length; i++) {
         const p = list[i];
         const pid = p.id;
@@ -21528,12 +21421,6 @@
         closingByPocket[pid] = closingCents;
 
         if (isTarget) {
-          totalContributions += contributionCents;
-          totalSpent += spentCents;
-          totalClosing += closingCents;
-          if (p.mode === 'sweep') {
-            totalSweep += closingCents;
-          }
           const usedPct = availableCents > 0 ? Math.round((spentCents / availableCents) * 100) : null;
           rowScratch[i] = {
             id: pid,
@@ -21574,87 +21461,14 @@
         }
       }
 
-      if (isTarget) {
-        const nextMonth = shiftMonth(curMonth, 1);
-        let nextSchedIdx = schedIdx;
-        if (nextMonth) {
-          while (nextSchedIdx + 1 < schedule.length && schedule[nextSchedIdx + 1].fromMonth <= nextMonth) {
-            nextSchedIdx++;
-          }
-        }
-        const nextAmounts = nextSchedIdx >= 0 ? schedule[nextSchedIdx].amounts : null;
-        let nextContributionsCents = 0;
-
-        for (let i = 0; i < list.length; i++) {
-          const p = list[i];
-          const pid = p.id;
-          const nextAmt = (nextAmounts && Object.prototype.hasOwnProperty.call(nextAmounts, pid))
-            ? nextAmounts[pid]
-            : 0;
-
-          if (p.mode === 'sweep') {
-            rowScratch[i].next = {
-              type: 'sweep',
-              toPocketId: p.sweepTo,
-              amountCents: closingByPocket[pid]
-            };
-            nextContributionsCents += nextAmt;
-          } else {
-            const cNext = nextCarry[pid];
-            const nextContrib = p.mode === 'topup' ? Math.max(0, nextAmt - cNext) : nextAmt;
-            rowScratch[i].next = {
-              type: 'carry',
-              carryCents: cNext,
-              nextContributionCents: nextContrib
-            };
-            nextContributionsCents += nextContrib;
-          }
-        }
-
-        const distributableIncomeCents = txBucket ? txBucket.distributableIncome : 0;
-        const unpocketedExpenseCents = txBucket ? txBucket.unpocketedExpense : 0;
-
-        return {
-          month: month,
-          started: true,
-          startMonth: startMonth,
-          isCurrentMonth: isCurrentMonth,
-          pockets: rowScratch,
-          totals: {
-            distributableIncomeCents: distributableIncomeCents,
-            contributionsCents: totalContributions,
-            unassignedCents: distributableIncomeCents - totalContributions,
-            spentCents: totalSpent,
-            unpocketedExpenseCents: unpocketedExpenseCents,
-            closingCents: totalClosing,
-            sweepCents: totalSweep,
-            nextContributionsCents: nextContributionsCents
-          }
-        };
-      }
+      if (isTarget) return { pockets: rowScratch };
 
       carry = nextCarry;
       sweptIn = nextSweptIn;
       curMonth = shiftMonth(curMonth, 1);
     }
 
-    return {
-      month: month,
-      started: false,
-      startMonth: startMonth,
-      isCurrentMonth: isCurrentMonth,
-      pockets: [],
-      totals: {
-        distributableIncomeCents: 0,
-        contributionsCents: 0,
-        unassignedCents: 0,
-        spentCents: 0,
-        unpocketedExpenseCents: 0,
-        closingCents: 0,
-        sweepCents: 0,
-        nextContributionsCents: 0
-      }
-    };
+    return { pockets: [] };
   }
 
   function listTransactions(fs, filters) {
@@ -21981,7 +21795,6 @@
 
   return {
     DEFAULT_CATEGORIES: DEFAULT_CATEGORIES,
-    DEFAULT_POCKETS: DEFAULT_POCKETS,
     createDefaultFinanceState: createDefaultFinanceState,
     sanitizeFinanceState: sanitizeFinanceState,
     parseAmountToCents: parseAmountToCents,
@@ -21992,15 +21805,13 @@
     upsertTransaction: upsertTransaction,
     deleteTransaction: deleteTransaction,
     setBudget: setBudget,
-    setupPockets: setupPockets,
-    upsertPocket: upsertPocket,
-    setPocketAmounts: setPocketAmounts,
+    savePocket: savePocket,
     deletePocket: deletePocket,
-    setPocketOverride: setPocketOverride,
+    addPocketMovement: addPocketMovement,
+    deletePocketMovement: deletePocketMovement,
+    getPocketsOverview: getPocketsOverview,
     upsertPocketTransfer: upsertPocketTransfer,
     deletePocketTransfer: deletePocketTransfer,
-    getPocketAmounts: getPocketAmounts,
-    getPocketsLedger: getPocketsLedger,
     listTransactions: listTransactions,
     getMonthSummary: getMonthSummary,
     getMonthlyTrend: getMonthlyTrend,
@@ -31613,14 +31424,6 @@
     return sign + String(euros) + ',' + (rem < 10 ? ('0' + rem) : String(rem));
   }
 
-  function parseNonNegEurosToCents(raw, Finance) {
-    if (raw === null || raw === undefined) return 0;
-    var trimmed = String(raw).trim().replace(/^€\s*/, '').replace(/\s*€$/, '').trim();
-    if (!trimmed) return 0;
-    if (/^0+(?:[.,]0{1,2})?$/.test(trimmed)) return 0;
-    return Finance.parseAmountToCents(trimmed);
-  }
-
   function parseSignedEurosToCents(raw, Finance) {
     if (raw === null || raw === undefined) return 0;
     var trimmed = String(raw).trim().replace(/^€\s*/, '').replace(/\s*€$/, '').trim();
@@ -31632,29 +31435,6 @@
     var cents = Finance.parseAmountToCents(unsigned);
     if (cents === null) return null;
     return isNeg ? -cents : cents;
-  }
-
-  function slugifyPocketId(label) {
-    var base = String(label || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 34);
-    return 'pk_' + (base || 'pocket');
-  }
-
-  function defaultPocketForTxType(finState, txType) {
-    var pockets = finState && finState.pockets;
-    if (!pockets || !pockets.startMonth || !Array.isArray(pockets.list) || pockets.list.length === 0) {
-      return '';
-    }
-    if (txType === 'ingreso') return '';
-    for (var i = 0; i < pockets.list.length; i++) {
-      if (pockets.list[i].id === 'diario') return 'diario';
-    }
-    return pockets.list[0].id;
   }
 
   function formatAxisEuros(euros) {
@@ -31753,295 +31533,116 @@
     return new Date().toISOString();
   }
 
-  function renderPocketsSection(finState, viewMonth, todayIso, Finance, esc) {
-    var pocketsCfg = finState.pockets;
-    var todayMonth = todayIso.slice(0, 7);
-    var ledger = Finance.getPocketsLedger(finState, viewMonth, todayIso);
-    var pocketList = Array.isArray(pocketsCfg.list) ? pocketsCfg.list : [];
-    var pocketMap = {};
-    for (var i = 0; i < pocketList.length; i++) {
-      pocketMap[pocketList[i].id] = pocketList[i];
+  function renderPocketIcon(pocket, sizeCls, esc) {
+    if (pocket.icon) {
+      return '<img data-testid="fin-pocket-icon" src="' + esc(pocket.icon) + '" alt="" class="' + sizeCls + ' rounded-[8px] object-cover shrink-0" />';
     }
+    var initial = Array.from(String(pocket.label || '').trim())[0] || '€';
+    return '<span data-testid="fin-pocket-icon" aria-hidden="true" class="' + sizeCls + ' rounded-[8px] shrink-0 flex items-center justify-center text-lg font-bold text-white" style="background-color:' + getSeriesColor(pocket.colorSlot) + '">' + esc(initial.toUpperCase()) + '</span>';
+  }
 
-    if (!pocketsCfg.startMonth) {
-      return (
-        '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5" aria-label="Pockets">' +
-          '<div data-testid="fin-pockets-onboarding" class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">' +
-            '<div class="min-w-0 space-y-1">' +
-              '<h3 class="ds-h2 m-0">Organiza tu sueldo con pockets</h3>' +
-              '<p class="text-xs sm:text-sm ds-ink2 leading-relaxed m-0">Reparte tu sueldo en sobres mensuales (Viajes, Coche, Ahorro, Ocio y Gastos diarios). Al cerrar el mes, lo que sobra de Gastos diarios pasa a Ahorro y lo que sobra en el resto se descuenta de tu próxima aportación.</p>' +
-            '</div>' +
-            '<button type="button" data-testid="btn-fin-pockets-setup" data-action="fin-open-pockets-config" class="ds-btn ds-btn-accent shrink-0">Configurar pockets</button>' +
-          '</div>' +
-        '</section>'
-      );
-    }
+  function formatShortDate(iso) {
+    return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
+  }
 
-    if (!ledger.started) {
-      return (
-        '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5" aria-label="Pockets">' +
-          '<div data-testid="fin-pockets-not-started" class="flex flex-wrap items-center justify-between gap-3">' +
+  function renderPocketHistory(pk, finUi, Finance, esc) {
+    var rows = '';
+    for (var i = 0; i < pk.entries.length; i++) {
+      var en = pk.entries[i];
+      var key = pk.id + '|' + en.source + '|' + en.id;
+      var attrs = ' data-entry-key="' + esc(key) + '" data-entry-source="' + en.source + '" data-entry-id="' + esc(en.id) + '"';
+      var confirming = finUi.confirmPocketEntry === key;
+      rows += (
+        '<li data-testid="fin-pocket-entry" class="py-1.5 ds-rule-b">' +
+          '<div class="flex items-center justify-between gap-2">' +
             '<div class="min-w-0">' +
-              '<h3 class="ds-h2 m-0">Pockets</h3>' +
-              '<p class="text-xs sm:text-sm ds-ink3 m-0 mt-1">El sistema de pockets empieza en <strong class="ds-ink">' + esc(formatMonthLabelES(pocketsCfg.startMonth)) + '</strong>. Este mes es anterior al inicio.</p>' +
+              '<p class="text-sm font-semibold ds-ink break-words m-0">' + esc(en.concept) + '</p>' +
+              '<p class="ds-meta m-0">' + esc(formatShortDate(en.date)) + '</p>' +
             '</div>' +
-            '<button type="button" data-testid="btn-fin-pockets-config" data-action="fin-open-pockets-config" class="ds-btn shrink-0">Configurar pockets</button>' +
+            '<div class="flex items-center gap-1 shrink-0">' +
+              '<span class="ds-num text-sm font-bold tabular-nums whitespace-nowrap ' + (en.amountCents > 0 ? 'ds-accent-text' : 'ds-ink') + '">' + esc((en.amountCents > 0 ? '+' : '') + Finance.formatCents(en.amountCents)) + '</span>' +
+              (confirming ? '' : '<button type="button" data-testid="btn-fin-pocket-entry-delete" data-action="fin-pocket-entry-ask-delete"' + attrs + ' aria-label="Borrar «' + esc(en.concept) + '»" title="Borrar" class="ds-btn ds-btn-icon ds-btn-crit" style="border-color:transparent">' + finIcon('trash') + '</button>') +
+            '</div>' +
           '</div>' +
+          (confirming
+            ? '<div class="mt-1.5 flex flex-wrap items-center justify-between gap-2">' +
+                '<span class="text-xs font-semibold ds-crit-text">' + (en.source === 'transfer' ? '¿Borrar el traspaso en los dos pockets?' : '¿Borrar este movimiento?') + '</span>' +
+                '<span class="flex gap-1.5">' +
+                  '<button type="button" data-action="fin-pocket-entry-cancel-delete" class="ds-btn">Cancelar</button>' +
+                  '<button type="button" data-testid="btn-fin-pocket-entry-confirm" data-action="fin-pocket-entry-delete"' + attrs + ' class="ds-btn ds-btn-crit">Borrar</button>' +
+                '</span>' +
+              '</div>'
+            : '') +
+        '</li>'
+      );
+    }
+    return (
+      '<ul id="fin-pocket-history-' + esc(pk.id) + '" data-testid="fin-pocket-history" class="list-none m-0 p-0 max-h-80 overflow-y-auto" tabindex="0" aria-label="Movimientos de ' + esc(pk.label) + '">' +
+        rows +
+        '<li class="py-2.5 flex items-center justify-between gap-2 text-sm ds-ink2"><span>Cantidad inicial</span><span class="ds-num font-bold tabular-nums">' + esc(Finance.formatCents(pk.initialCents)) + '</span></li>' +
+      '</ul>'
+    );
+  }
+
+  function renderPocketsSection(finState, finUi, Finance, esc) {
+    var pockets = Finance.getPocketsOverview(finState);
+    var open = (finUi.openPockets && typeof finUi.openPockets === 'object') ? finUi.openPockets : {};
+    var addBtn = '<button type="button" data-testid="btn-fin-pocket-new" data-action="fin-pocket-new" class="ds-btn ds-btn-accent">Añadir pocket</button>';
+
+    if (pockets.length === 0) {
+      return (
+        '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" aria-label="Pockets">' +
+          '<div class="min-w-0">' +
+            '<h3 class="ds-h2 m-0">Pockets</h3>' +
+            '<p class="text-xs sm:text-sm ds-ink2 m-0 mt-1">Separa tu dinero en pockets: indica cuánto hay en cada uno y ve anotando aportaciones y gastos.</p>' +
+          '</div>' + addBtn +
         '</section>'
       );
     }
 
-    var t = ledger.totals;
-    var canTransfer = pocketList.length >= 2;
-
-    // 1. Reparto del mes
-    var unassignedHtml = t.unassignedCents < 0
-      ? '<p class="ds-num text-base sm:text-lg font-bold ds-crit-text m-0 mt-1">Faltan ' + esc(Finance.formatCents(Math.abs(t.unassignedCents))) + '</p>'
-      : '<p class="ds-num text-base sm:text-lg font-bold ds-ink m-0 mt-1">' + esc(Finance.formatCents(t.unassignedCents)) + '</p>';
-
-    var unpocketedCardHtml = t.unpocketedExpenseCents > 0
-      ? (
-        '<div class="p-3 min-w-0 ds-rule-t sm:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
-          '<p class="ds-label ds-warn-text m-0">Gastos sin pocket</p>' +
-          '<p class="ds-num text-base sm:text-lg font-bold ds-warn-text m-0 mt-1">' + esc(Finance.formatCents(t.unpocketedExpenseCents)) + '</p>' +
-          '<p class="ds-meta ds-warn-text m-0 mt-0.5">Asígnales un pocket</p>' +
-        '</div>'
-      )
-      : '';
-
-    var distGridCls = t.unpocketedExpenseCents > 0
-      ? 'ds-band2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-      : 'ds-band2 grid grid-cols-1 sm:grid-cols-3';
-
-    // 2. Barra de reparto
-    var splitBarHtml = '';
-    if (t.distributableIncomeCents <= 0) {
-      splitBarHtml = (
-        '<div data-testid="fin-pockets-split-bar" class="ds-band2 p-3 text-xs ds-ink2">' +
-          'Registra tu nómina como ingreso sin pocket para ver el reparto.' +
-        '</div>'
-      );
-    } else {
-      var barDenom = Math.max(t.distributableIncomeCents, t.contributionsCents);
-      var segmentsHtml = '';
-      var legendHtml = '';
-      for (var s = 0; s < ledger.pockets.length; s++) {
-        var sp = ledger.pockets[s];
-        if (sp.contributionCents <= 0) continue;
-        var segPct = round2((sp.contributionCents / barDenom) * 100);
-        var segColor = getSeriesColor(sp.colorSlot);
-        segmentsHtml += '<div class="h-full" style="width:' + segPct + '%;background-color:' + segColor + '" title="' + esc(sp.label + ': ' + Finance.formatCents(sp.contributionCents)) + '"></div>';
-        legendHtml += (
-          '<span class="inline-flex items-center gap-1.5 text-xs ds-ink2">' +
-            '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + segColor + '" aria-hidden="true"></span>' +
-            '<span class="font-semibold ds-ink">' + esc(sp.label) + '</span>' +
-            '<span class="ds-num ds-ink3">' + esc(Finance.formatCents(sp.contributionCents)) + '</span>' +
-          '</span>'
-        );
-      }
-      if (t.unassignedCents > 0) {
-        var unPct = round2((t.unassignedCents / barDenom) * 100);
-        segmentsHtml += '<div class="h-full bg-slate-300" style="width:' + unPct + '%" title="' + esc('Sin asignar: ' + Finance.formatCents(t.unassignedCents)) + '"></div>';
-        legendHtml += (
-          '<span class="inline-flex items-center gap-1.5 text-xs ds-ink2">' +
-            '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0 bg-slate-300" aria-hidden="true"></span>' +
-            '<span class="font-semibold ds-ink">Sin asignar</span>' +
-            '<span class="ds-num ds-ink3">' + esc(Finance.formatCents(t.unassignedCents)) + '</span>' +
-          '</span>'
-        );
-      }
-      splitBarHtml = (
-        '<div data-testid="fin-pockets-split-bar" class="space-y-2">' +
-          '<div class="w-full h-2 rounded-[2px] ds-band2 overflow-hidden flex gap-0.5">' +
-            segmentsHtml +
-          '</div>' +
-          '<div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">' +
-            legendHtml +
-          '</div>' +
-        '</div>'
-      );
-    }
-
-    // 3. Bloques densos de pocket
-    var cardsHtml = '';
-    for (var c = 0; c < ledger.pockets.length; c++) {
-      var pk = ledger.pockets[c];
-      var pkColor = getSeriesColor(pk.colorSlot);
-      var modeLabel = 'Rellena hasta el objetivo';
-      if (pk.mode === 'accumulate') {
-        modeLabel = 'Acumula';
-      } else if (pk.mode === 'sweep') {
-        var sweepTarget = pk.sweepTo && pocketMap[pk.sweepTo] ? pocketMap[pk.sweepTo].label : (pk.sweepTo || '');
-        modeLabel = 'Sobrante → ' + sweepTarget;
-      }
-
-      var isOverdrawn = pk.closingCents < 0;
-      var barPct = pk.availableCents > 0
-        ? Math.min(100, Math.max(0, round2((pk.spentCents / pk.availableCents) * 100)))
-        : (pk.spentCents > 0 ? 100 : 0);
-
-      var openingDetail = Finance.formatCents(pk.openingCents) +
-        (pk.sweptInCents !== 0 ? (' (incluye ' + Finance.formatCents(pk.sweptInCents) + ' de barrido)') : '');
-
-      var contribExtra = '';
-      if (pk.overridden) {
-        contribExtra += ' <span class="ds-status ds-status-ok">ajustada</span>';
-      }
-      if (pk.mode === 'topup' && pk.contributionCents !== pk.amountCents) {
-        contribExtra += ' <span class="ds-ink3">(objetivo ' + esc(Finance.formatCents(pk.amountCents)) + ')</span>';
-      }
-
-      var netTransfers = pk.transfersInCents - pk.transfersOutCents;
-
-      cardsHtml += (
-        '<article data-testid="fin-pocket-card" data-pocket-id="' + esc(pk.id) + '" class="ds-band2 p-3.5 flex flex-col justify-between gap-2.5 min-w-0">' +
-          '<div class="space-y-2.5">' +
-            '<div class="flex flex-wrap items-start justify-between gap-2">' +
-              '<div class="flex items-center gap-2 min-w-0">' +
-                '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + pkColor + '" aria-hidden="true"></span>' +
-                '<h4 class="text-sm font-bold ds-ink truncate m-0">' + esc(pk.label) + '</h4>' +
-              '</div>' +
-              '<span class="ds-label">' + esc(modeLabel) + '</span>' +
+    var total = 0;
+    var cards = '';
+    for (var i = 0; i < pockets.length; i++) {
+      var pk = pockets[i];
+      var pid = esc(pk.id);
+      var isOpen = Boolean(open[pk.id]);
+      total += pk.balanceCents;
+      cards += (
+        '<article data-testid="fin-pocket-card" data-pocket-id="' + pid + '" class="ds-band2 p-3.5 min-w-0">' +
+          '<div class="flex items-center gap-3">' +
+            renderPocketIcon(pk, 'w-12 h-12', esc) +
+            '<div class="min-w-0 flex-1">' +
+              '<h4 class="text-sm font-bold ds-ink break-words m-0">' + esc(pk.label) + '</h4>' +
+              '<p data-testid="fin-pocket-balance" class="ds-num text-xl font-bold m-0 mt-0.5 ' + (pk.balanceCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(pk.balanceCents)) + '</p>' +
             '</div>' +
-
-            '<div>' +
-              '<p class="ds-label m-0">Disponible</p>' +
-              '<div class="flex flex-wrap items-baseline gap-2 mt-0.5">' +
-                '<p class="ds-num text-xl font-bold m-0 ' + (isOverdrawn ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(pk.closingCents)) + '</p>' +
-                (isOverdrawn ? '<span class="ds-status ds-status-crit">' + finIcon('over') + '<span>En descubierto</span></span>' : '') +
-              '</div>' +
-            '</div>' +
-
-            '<div data-testid="fin-pocket-progress" class="space-y-1">' +
-              '<div class="ds-meter bg-[var(--ds-rule)]">' +
-                '<span style="width:' + barPct + '%;background-color:' + pkColor + '"></span>' +
-              '</div>' +
-              '<p class="ds-meta m-0">Gastado ' + esc(Finance.formatCents(pk.spentCents)) + ' de ' + esc(Finance.formatCents(pk.availableCents)) + '</p>' +
-            '</div>' +
-
-            '<div class="text-xs ds-ink2 pt-1.5 ds-rule-t">' +
-              '<div class="flex items-center justify-between gap-2 min-h-[28px]"><span>Arrastre del mes anterior</span><span class="ds-num font-semibold ds-ink text-right tabular-nums">' + esc(openingDetail) + '</span></div>' +
-              '<div class="flex items-center justify-between gap-2 min-h-[28px] ds-rule-t"><span>Aportación del mes</span><span class="ds-num font-semibold ds-ink text-right tabular-nums">' + esc(Finance.formatCents(pk.contributionCents)) + contribExtra + '</span></div>' +
-              (pk.incomeCents !== 0 ? '<div class="flex items-center justify-between gap-2 min-h-[28px] ds-rule-t"><span>Ingresos</span><span class="ds-num font-semibold ds-accent-text text-right tabular-nums">+' + esc(Finance.formatCents(pk.incomeCents)) + '</span></div>' : '') +
-              ((pk.transfersInCents !== 0 || pk.transfersOutCents !== 0) ? '<div class="flex items-center justify-between gap-2 min-h-[28px] ds-rule-t"><span>Transferencias</span><span class="ds-num font-semibold ds-ink text-right tabular-nums">' + esc((netTransfers > 0 ? '+' : '') + Finance.formatCents(netTransfers)) + '</span></div>' : '') +
-            '</div>' +
+            '<button type="button" data-testid="btn-fin-pocket-edit" data-action="fin-pocket-edit" data-pocket-id="' + pid + '" aria-label="Editar pocket ' + esc(pk.label) + '" title="Editar" class="ds-btn ds-btn-icon">' + finIcon('edit') + '</button>' +
           '</div>' +
-
-          '<div class="pt-2 ds-rule-t">' +
-            '<button type="button" data-testid="btn-fin-pocket-override" data-action="fin-open-pocket-override" data-pocket-id="' + esc(pk.id) + '" class="ds-btn w-full">Ajustar aportación</button>' +
+          '<div class="grid grid-cols-2 gap-2 mt-3">' +
+            '<button type="button" data-testid="btn-fin-pocket-add-in" data-action="fin-pocket-move" data-kind="aportacion" data-pocket-id="' + pid + '" class="ds-btn">+ Aportación</button>' +
+            '<button type="button" data-testid="btn-fin-pocket-add-out" data-action="fin-pocket-move" data-kind="gasto" data-pocket-id="' + pid + '" class="ds-btn">− Gasto</button>' +
           '</div>' +
+          '<button type="button" data-testid="btn-fin-pocket-toggle" data-action="fin-pocket-toggle" data-pocket-id="' + pid + '" aria-expanded="' + isOpen + '"' + (isOpen ? ' aria-controls="fin-pocket-history-' + pid + '"' : '') + ' class="w-full min-h-[44px] mt-2 flex items-center justify-between gap-2 text-sm font-semibold ds-ink2 bg-transparent border-0 p-0 cursor-pointer">' +
+            '<span>Movimientos (' + pk.entries.length + ')</span>' +
+            '<svg class="w-4 h-4 shrink-0" style="transform:rotate(' + (isOpen ? 180 : 0) + 'deg)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" /></svg>' +
+          '</button>' +
+          (isOpen ? renderPocketHistory(pk, finUi, Finance, esc) : '') +
         '</article>'
-      );
-    }
-
-    // 4. Previsión de cierre
-    var nextMonth = Finance.shiftMonth(viewMonth, 1);
-    var nextMonthAmounts = nextMonth ? Finance.getPocketAmounts(finState, nextMonth) : {};
-    var closingTitle = viewMonth >= todayMonth ? 'Previsión de cierre' : 'Cierre del mes';
-    var closingLinesHtml = '';
-    for (var cl = 0; cl < ledger.pockets.length; cl++) {
-      var cp = ledger.pockets[cl];
-      var lineText = '';
-      if (cp.next && cp.next.type === 'sweep') {
-        var toLabel = (cp.next.toPocketId && pocketMap[cp.next.toPocketId]) ? pocketMap[cp.next.toPocketId].label : (cp.next.toPocketId || '');
-        if (cp.next.amountCents >= 0) {
-          lineText = cp.label + ': sobran ' + Finance.formatCents(cp.next.amountCents) + ' → pasan a ' + toLabel;
-        } else {
-          lineText = cp.label + ': faltan ' + Finance.formatCents(Math.abs(cp.next.amountCents)) + ' → se restan de ' + toLabel;
-        }
-      } else if (cp.next && cp.next.type === 'carry') {
-        if (cp.mode === 'accumulate') {
-          lineText = cp.label + ': ' + Finance.formatCents(cp.next.carryCents) + ' acumulados';
-        } else {
-          var targetNext = Object.prototype.hasOwnProperty.call(nextMonthAmounts, cp.id) ? nextMonthAmounts[cp.id] : cp.amountCents;
-          if (cp.next.carryCents > 0) {
-            lineText = cp.label + ': sobran ' + Finance.formatCents(cp.next.carryCents) + ' → el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents) + ' en lugar de ' + Finance.formatCents(targetNext);
-          } else if (cp.next.carryCents < 0) {
-            lineText = cp.label + ': se cubren ' + Finance.formatCents(Math.abs(cp.next.carryCents)) + ' de descubierto → el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents);
-          } else {
-            lineText = cp.label + ': el mes que viene aportas ' + Finance.formatCents(cp.next.nextContributionCents);
-          }
-        }
-      }
-      if (lineText) {
-        closingLinesHtml += '<li class="text-xs ds-ink2 ds-num break-words py-1 ds-rule-b last:border-b-0">' + esc(lineText) + '</li>';
-      }
-    }
-
-    // 5. Transferencias del mes
-    var monthTransfers = [];
-    for (var ti = 0; ti < pocketsCfg.transfers.length; ti++) {
-      if (pocketsCfg.transfers[ti].date.slice(0, 7) === viewMonth) {
-        monthTransfers.push(pocketsCfg.transfers[ti]);
-      }
-    }
-    var transfersHtml = '';
-    if (monthTransfers.length > 0) {
-      var trRows = '';
-      for (var tj = 0; tj < monthTransfers.length; tj++) {
-        var tr = monthTransfers[tj];
-        var fromLabel = pocketMap[tr.fromPocketId] ? pocketMap[tr.fromPocketId].label : tr.fromPocketId;
-        var toLabelTr = pocketMap[tr.toPocketId] ? pocketMap[tr.toPocketId].label : tr.toPocketId;
-        trRows += (
-          '<div data-testid="fin-pocket-transfer-row" data-transfer-id="' + esc(tr.id) + '" class="flex items-center justify-between gap-2 min-h-[40px] py-1.5 ds-rule-b last:border-b-0">' +
-            '<div class="min-w-0">' +
-              '<p class="text-xs font-semibold ds-ink break-words m-0">' + esc(fromLabel + ' → ' + toLabelTr) + ' · <span class="ds-meta">' + esc(tr.date) + '</span></p>' +
-              (tr.note ? '<p class="text-xs ds-ink3 break-words m-0">' + esc(tr.note) + '</p>' : '') +
-            '</div>' +
-            '<div class="flex items-center gap-2 shrink-0">' +
-              '<span class="ds-num text-sm font-bold ds-ink text-right tabular-nums whitespace-nowrap">' + esc(Finance.formatCents(tr.amountCents)) + '</span>' +
-              '<button type="button" data-testid="btn-fin-delete-transfer" data-action="fin-delete-transfer" data-transfer-id="' + esc(tr.id) + '" aria-label="Borrar transferencia" title="Borrar" class="ds-btn ds-btn-icon ds-btn-crit">' + finIcon('trash') + '</button>' +
-            '</div>' +
-          '</div>'
-        );
-      }
-      transfersHtml = (
-        '<div data-testid="fin-pocket-transfers" class="ds-band2 p-3.5 space-y-1.5">' +
-          '<h4 class="ds-label m-0">Transferencias del mes</h4>' +
-          '<div>' + trRows + '</div>' +
-        '</div>'
       );
     }
 
     return (
       '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 space-y-4" aria-label="Pockets">' +
         '<div class="flex flex-wrap items-center justify-between gap-2">' +
-          '<h3 class="ds-h2 m-0">Pockets del mes</h3>' +
+          '<div>' +
+            '<h3 class="ds-h2 m-0">Pockets</h3>' +
+            '<p class="ds-meta m-0 mt-1">Total: <strong data-testid="fin-pockets-total" class="ds-num ds-ink">' + esc(Finance.formatCents(total)) + '</strong></p>' +
+          '</div>' +
           '<div class="flex flex-wrap items-center gap-2">' +
-            '<button type="button" data-testid="btn-fin-pockets-config" data-action="fin-open-pockets-config" class="ds-btn">Configurar pockets</button>' +
-            '<button type="button" data-testid="btn-fin-pocket-transfer" data-action="fin-open-pocket-transfer"' + (canTransfer ? '' : ' disabled') + ' class="ds-btn' + (canTransfer ? '' : ' opacity-50 cursor-not-allowed') + '">Mover dinero</button>' +
+            (pockets.length > 1 ? '<button type="button" data-testid="btn-fin-pocket-transfer" data-action="fin-open-pocket-transfer" class="ds-btn">Mover dinero</button>' : '') +
+            addBtn +
           '</div>' +
         '</div>' +
-
-        '<div data-testid="fin-pockets-distribution" class="' + distGridCls + '">' +
-          '<div class="p-3 min-w-0">' +
-            '<p class="ds-label m-0">Ingreso a repartir</p>' +
-            '<p class="ds-num text-base sm:text-lg font-bold ds-accent-text m-0 mt-1">' + esc(Finance.formatCents(t.distributableIncomeCents)) + '</p>' +
-          '</div>' +
-          '<div class="p-3 min-w-0 ds-rule-t sm:border-t-0 sm:border-l sm:border-[var(--ds-rule)]">' +
-            '<p class="ds-label m-0">Aportaciones a pockets</p>' +
-            '<p class="ds-num text-base sm:text-lg font-bold ds-ink m-0 mt-1">' + esc(Finance.formatCents(t.contributionsCents)) + '</p>' +
-          '</div>' +
-          '<div class="p-3 min-w-0 ds-rule-t sm:border-t-0 sm:border-l sm:border-[var(--ds-rule)]">' +
-            '<p class="ds-label m-0">Sin asignar</p>' +
-            unassignedHtml +
-          '</div>' +
-          unpocketedCardHtml +
-        '</div>' +
-
-        splitBarHtml +
-
-        '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">' +
-          cardsHtml +
-        '</div>' +
-
-        '<div data-testid="fin-pockets-closing" class="ds-band2 p-3.5 space-y-2">' +
-          '<h4 class="ds-label m-0">' + esc(closingTitle) + '</h4>' +
-          '<ul class="list-none m-0 p-0">' + closingLinesHtml + '</ul>' +
-          '<p class="ds-num text-xs sm:text-sm font-bold ds-ink m-0 pt-2 ds-rule-t">Total a aportar el mes que viene: ' + esc(Finance.formatCents(t.nextContributionsCents)) + '</p>' +
-        '</div>' +
-
-        transfersHtml +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">' + cards + '</div>' +
       '</section>'
     );
   }
@@ -32616,7 +32217,7 @@
             '<button type="button" data-testid="btn-fin-copy-csv" data-action="fin-copy-csv" class="ds-btn ml-auto">Copiar CSV del mes</button>' +
           '</div>' +
         '</div>' +
-        renderPocketsSection(finState, viewMonth, todayIso, Finance, esc) +
+        renderPocketsSection(finState, finUi, Finance, esc) +
         renderKpiStrip(summary, isCurrentMonth, Finance, esc) +
         renderPendingRecurringBanner(summary.pendingRecurring, catMap, Finance, esc) +
         '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
@@ -32640,11 +32241,11 @@
     }
 
     var pocketFieldHtml = '';
-    if (finState && finState.pockets && finState.pockets.startMonth !== null) {
+    if (finState && finState.pockets && finState.pockets.list.length > 0) {
       var pocketList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
       var selectedPocket = typeof modalState.pocketId === 'string'
         ? modalState.pocketId
-        : defaultPocketForTxType(finState, txType);
+        : '';
       var pocketOpts = '<option value=""' + (selectedPocket === '' ? ' selected' : '') + '>Sin pocket</option>';
       for (var p = 0; p < pocketList.length; p++) {
         pocketOpts += '<option value="' + esc(pocketList[p].id) + '"' + (selectedPocket === pocketList[p].id ? ' selected' : '') + '>' + esc(pocketList[p].label) + '</option>';
@@ -32656,7 +32257,7 @@
             pocketOpts +
           '</select>' +
           (txType === 'ingreso'
-            ? '<p class="ds-meta m-0 mt-1">Sin pocket = ingreso a repartir (p. ej., la nómina)</p>'
+            ? '<p class="ds-meta m-0 mt-1">Elige un pocket solo si el dinero entra directamente en él</p>'
             : '') +
         '</label>'
       );
@@ -32702,121 +32303,86 @@
     );
   }
 
-  function renderPocketsConfigModalBody(modalState, esc) {
-    var isInitial = Boolean(modalState.isInitial);
-    var rows = Array.isArray(modalState.rows) ? modalState.rows : [];
-    var activeCount = 0;
-    var nonSweepTargets = [];
-    for (var i = 0; i < rows.length; i++) {
-      if (!rows[i] || rows[i].removed) continue;
-      activeCount++;
-      if (rows[i].mode !== 'sweep') {
-        nonSweepTargets.push({
-          key: rows[i].id || rows[i].tempKey || ('row_' + i),
-          label: rows[i].label || 'Sin nombre'
-        });
-      }
-    }
+  var FIN_INPUT_CLS = 'w-full px-3 py-2 text-sm ds-ink bg-white border border-slate-300 rounded-[3px]';
 
-    var headerHtml = isInitial
-      ? (
-        '<div class="p-3 ds-band2 space-y-2">' +
-          '<label for="fin-pockets-start-month" class="block">' +
-            '<span class="block ds-label mb-1">Empieza en</span>' +
-            '<input id="fin-pockets-start-month" type="month" data-testid="fin-pockets-start-month" data-action="fin-field" data-field="startMonth" value="' + esc(modalState.startMonth || '') + '" class="w-full sm:w-56 px-3 py-2 text-sm ds-num font-semibold ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-          '</label>' +
-          '<p class="ds-meta m-0">Define tus pockets, cuánto aportas al mes a cada uno y el saldo actual con el que arrancas.</p>' +
-        '</div>'
-      )
-      : (
-        '<p data-testid="fin-pockets-effective-note" class="text-xs ds-ink2 ds-band2 px-3 py-2 m-0">' +
-          'Los importes se aplican desde <strong class="font-bold ds-ink">' + esc(formatMonthLabelES(modalState.effectiveMonth || '')) + '</strong>; los meses anteriores no cambian.' +
-        '</p>'
-      );
-
-    var rowsHtml = '';
-    for (var r = 0; r < rows.length; r++) {
-      var row = rows[r];
-      if (!row || row.removed) continue;
-      var rowKey = row.id || row.tempKey || ('row_' + r);
-      var mode = row.mode || 'topup';
-
-      var sweepSelectHtml = '';
-      if (mode === 'sweep') {
-        var targetOpts = '';
-        var targetCount = 0;
-        for (var t = 0; t < nonSweepTargets.length; t++) {
-          if (nonSweepTargets[t].key === rowKey) continue;
-          targetCount++;
-          var isSelectedTarget = row.sweepTo === nonSweepTargets[t].key;
-          targetOpts += '<option value="' + esc(nonSweepTargets[t].key) + '"' + (isSelectedTarget ? ' selected' : '') + '>' + esc(nonSweepTargets[t].label) + '</option>';
-        }
-        if (targetCount === 0) {
-          targetOpts = '<option value="">Sin destinos disponibles</option>';
-        }
-        sweepSelectHtml = (
-          '<label class="block">' +
-            '<span class="block ds-label mb-1">Destino</span>' +
-            '<select data-testid="fin-pk-sweep-to-' + r + '" data-action="fin-pocket-row-field" data-field="pk-sweep-to" data-pocket-index="' + r + '" aria-label="Destino del sobrante" class="w-full px-2.5 py-1.5 text-xs font-semibold ds-ink bg-white border border-slate-300 rounded-[3px]">' +
-              targetOpts +
-            '</select>' +
-          '</label>'
-        );
-      }
-
-      var initialBalanceHtml = isInitial
-        ? (
-          '<label class="block">' +
-            '<span class="block ds-label mb-1">Saldo actual (€)</span>' +
-            '<input type="text" inputmode="decimal" data-testid="fin-pk-initial-' + r + '" data-action="fin-pocket-row-field" data-field="pk-initial" data-pocket-index="' + r + '" value="' + esc(row.initialBalance || '') + '" placeholder="0,00" class="w-full px-2.5 py-1.5 text-xs ds-num font-semibold text-right ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-          '</label>'
-        )
-        : '';
-
-      var gridColsCls = isInitial
-        ? (mode === 'sweep' ? 'lg:grid-cols-4' : 'lg:grid-cols-3')
-        : (mode === 'sweep' ? 'lg:grid-cols-3' : 'lg:grid-cols-2');
-
-      rowsHtml += (
-        '<div data-testid="fin-pocket-config-row" data-pocket-index="' + r + '" class="p-3 ds-band2 space-y-2.5">' +
-          '<div class="flex items-center gap-2">' +
-            '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + getSeriesColor(row.colorSlot) + '" aria-hidden="true"></span>' +
-            '<input type="text" maxlength="40" data-testid="fin-pk-label-' + r + '" data-action="fin-pocket-row-field" data-field="pk-label" data-pocket-index="' + r + '" value="' + esc(row.label || '') + '" placeholder="Nombre del pocket" aria-label="Nombre del pocket" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs sm:text-sm font-bold ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-            '<button type="button" data-testid="btn-fin-pocket-remove" data-action="fin-pocket-remove" data-pocket-index="' + r + '" class="ds-btn ds-btn-crit shrink-0">Quitar</button>' +
-          '</div>' +
-          '<div class="grid grid-cols-1 sm:grid-cols-2 ' + gridColsCls + ' gap-2">' +
-            '<label class="block">' +
-              '<span class="block ds-label mb-1">Modo</span>' +
-              '<select data-testid="fin-pk-mode-' + r + '" data-action="fin-pocket-row-field" data-field="pk-mode" data-pocket-index="' + r + '" aria-label="Modo del pocket" class="w-full px-2.5 py-1.5 text-xs font-semibold ds-ink bg-white border border-slate-300 rounded-[3px]">' +
-                '<option value="topup"' + (mode === 'topup' ? ' selected' : '') + '>Rellena hasta el objetivo</option>' +
-                '<option value="accumulate"' + (mode === 'accumulate' ? ' selected' : '') + '>Acumula</option>' +
-                '<option value="sweep"' + (mode === 'sweep' ? ' selected' : '') + '>Sobrante a otro pocket</option>' +
-              '</select>' +
-            '</label>' +
-            sweepSelectHtml +
-            '<label class="block">' +
-              '<span class="block ds-label mb-1">Importe mensual (€)</span>' +
-              '<input type="text" inputmode="decimal" data-testid="fin-pk-amount-' + r + '" data-action="fin-pocket-row-field" data-field="pk-amount" data-pocket-index="' + r + '" value="' + esc(row.amount || '') + '" placeholder="0,00" class="w-full px-2.5 py-1.5 text-xs ds-num font-semibold text-right ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-            '</label>' +
-            initialBalanceHtml +
-          '</div>' +
-        '</div>'
-      );
-    }
-
-    var canAdd = activeCount < 12;
+  function renderPocketFormBody(m, esc) {
+    var preview = { label: m.label, icon: m.icon, colorSlot: m.colorSlot };
     return (
-      '<div class="space-y-3">' +
-        headerHtml +
-        '<div class="max-h-80 overflow-y-auto space-y-2.5 pr-1">' +
-          (rowsHtml || '<p class="text-xs ds-ink3 py-3 text-center">No hay pockets activos. Añade al menos uno.</p>') +
+      '<div class="space-y-4">' +
+        '<div class="flex items-center gap-3">' +
+          renderPocketIcon(preview, 'w-16 h-16', esc) +
+          '<div class="min-w-0 space-y-1.5">' +
+            '<span class="block ds-label">Icono (opcional)</span>' +
+            '<div class="flex flex-wrap gap-2">' +
+              '<label for="fin-pocket-icon-file" class="ds-btn">' + (m.icon ? 'Cambiar imagen' : 'Subir imagen') +
+                '<input id="fin-pocket-icon-file" type="file" accept="image/*" data-testid="fin-pocket-icon-file" data-action="fin-pocket-icon-file" class="sr-only" />' +
+              '</label>' +
+              (m.icon ? '<button type="button" data-testid="btn-fin-pocket-icon-clear" data-action="fin-pocket-icon-clear" class="ds-btn">Quitar</button>' : '') +
+            '</div>' +
+          '</div>' +
         '</div>' +
-        '<div class="flex flex-wrap items-center justify-between gap-2 pt-1">' +
-          '<button type="button" data-testid="btn-fin-pocket-add" data-action="fin-pocket-add"' + (canAdd ? '' : ' disabled') + ' class="ds-btn' + (canAdd ? '' : ' opacity-50 cursor-not-allowed') + '">+ Añadir pocket</button>' +
-          '<span class="ds-meta">' + activeCount + ' / 12 pockets</span>' +
-        '</div>' +
+        '<label for="fin-pocket-label" class="block">' +
+          '<span class="block ds-label mb-1">Nombre</span>' +
+          '<input id="fin-pocket-label" type="text" maxlength="40" data-testid="fin-pocket-label" data-action="fin-field" data-field="label" value="' + esc(m.label || '') + '" placeholder="Ej.: Vacaciones" class="' + FIN_INPUT_CLS + '" />' +
+        '</label>' +
+        '<label for="fin-pocket-initial" class="block">' +
+          '<span class="block ds-label mb-1">Cantidad inicial (€)</span>' +
+          '<input id="fin-pocket-initial" type="text" inputmode="decimal" data-testid="fin-pocket-initial" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="0,00" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
+          (m.pocketId ? '<p class="ds-meta m-0 mt-1">Si la cambias, la cantidad actual varía en la misma medida.</p>' : '') +
+        '</label>' +
+        (m.confirmDelete
+          ? '<div data-testid="fin-pocket-delete-confirm" class="ds-msg ds-msg-crit">' +
+              '<p class="m-0">¿Eliminar «' + esc(m.originalLabel) + '»? Se borran el pocket y sus aportaciones. Sus gastos siguen en los movimientos del mes, sin pocket.</p>' +
+              '<div class="flex flex-wrap gap-2 mt-2.5">' +
+                '<button type="button" data-action="fin-pocket-cancel-delete" class="ds-btn">No, conservar</button>' +
+                '<button type="button" data-testid="btn-fin-pocket-delete-confirm" data-action="fin-pocket-delete" class="ds-btn ds-btn-crit">Sí, eliminar</button>' +
+              '</div>' +
+            '</div>'
+          : '') +
       '</div>'
     );
+  }
+
+  function renderPocketMoveBody(m, esc) {
+    return (
+      '<div class="space-y-4">' +
+        '<label for="fin-pocket-move-note" class="block">' +
+          '<span class="block ds-label mb-1">Concepto</span>' +
+          '<input id="fin-pocket-move-note" type="text" maxlength="200" data-testid="fin-pocket-move-note" data-action="fin-field" data-field="note" value="' + esc(m.note || '') + '" placeholder="' + (m.moveKind === 'gasto' ? 'Ej.: Billetes de avión' : 'Ej.: Ahorro de enero') + '" class="' + FIN_INPUT_CLS + '" />' +
+        '</label>' +
+        '<label for="fin-pocket-move-amount" class="block">' +
+          '<span class="block ds-label mb-1">Cantidad (€)</span>' +
+          '<input id="fin-pocket-move-amount" type="text" inputmode="decimal" data-testid="fin-pocket-move-amount" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="Ej.: 42,50" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
+        '</label>' +
+      '</div>'
+    );
+  }
+
+  // Recorta la imagen al centro y la reduce a 128×128 para que viaje con el estado (local y nube).
+  function pocketIconFromFile(file) {
+    return new Promise(function (resolve, reject) {
+      var bad = function () { URL.revokeObjectURL(url); reject(new Error('No se pudo leer esa imagen. Prueba con un JPG o un PNG.')); };
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onerror = bad;
+      img.onload = function () {
+        try {
+          var SIZE = 128;
+          var w = img.naturalWidth || SIZE;
+          var h = img.naturalHeight || SIZE;
+          var side = Math.min(w, h);
+          var canvas = document.createElement('canvas');
+          canvas.width = SIZE;
+          canvas.height = SIZE;
+          var c2d = canvas.getContext('2d');
+          c2d.imageSmoothingQuality = 'high';
+          c2d.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL('image/webp', 0.85));
+        } catch (_e) { bad(); }
+      };
+      img.src = url;
+    });
   }
 
   function renderPocketTransferModalBody(modalState, finState, esc) {
@@ -32862,24 +32428,6 @@
         '<label for="fin-transfer-note" class="block">' +
           '<span class="block ds-label mb-1">Nota (opcional)</span>' +
           '<input id="fin-transfer-note" type="text" maxlength="200" data-testid="fin-transfer-note" data-action="fin-field" data-field="note" value="' + esc(modalState.note || '') + '" placeholder="Ej.: Refuerzo de viajes" class="w-full px-3 py-2 text-sm ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-        '</label>' +
-      '</div>'
-    );
-  }
-
-  function renderPocketOverrideModalBody(modalState, Finance, esc) {
-    var calcCents = Number.isInteger(modalState.calculatedCents) ? modalState.calculatedCents : 0;
-    return (
-      '<div class="space-y-4">' +
-        '<div class="p-3 ds-band2 space-y-1">' +
-          '<p class="text-sm font-bold ds-ink m-0">' + esc(modalState.pocketLabel || modalState.pocketId || '') + '</p>' +
-          '<p class="text-xs ds-ink2 m-0">Aportación calculada para ' + esc(formatMonthLabelES(modalState.month || '')) + ': <strong class="ds-num font-bold ds-ink">' + esc(Finance.formatCents(calcCents)) + '</strong></p>' +
-        '</div>' +
-
-        '<label for="fin-override-amount" class="block">' +
-          '<span class="block ds-label mb-1">Aportación ajustada (€)</span>' +
-          '<input id="fin-override-amount" type="text" inputmode="decimal" data-testid="fin-override-amount" data-action="fin-field" data-field="amount" value="' + esc(modalState.amount || '') + '" placeholder="Ej.: 150,00 o 0" class="w-full px-3 py-2 text-sm ds-num font-bold ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
-          '<p class="ds-meta m-0 mt-1">Este ajuste se aplica solo a este mes. Puedes escribir 0 para no aportar.</p>' +
         '</label>' +
       '</div>'
     );
@@ -33003,25 +32551,25 @@
       saveAction = 'fin-save-category';
       saveLabel = 'Crear categoría';
       bodyHtml = renderCategoryModalBody(modalState, finState, esc);
-    } else if (kind === 'pockets-config') {
-      title = modalState.isInitial ? 'Configurar pockets' : 'Editar pockets';
-      saveAction = 'fin-save-pockets';
-      saveLabel = 'Guardar pockets';
-      maxWidthCls = 'max-w-2xl';
-      bodyHtml = renderPocketsConfigModalBody(modalState, esc);
+    } else if (kind === 'pocket') {
+      title = modalState.pocketId ? 'Editar pocket' : 'Nuevo pocket';
+      saveAction = 'fin-save-pocket';
+      saveLabel = modalState.pocketId ? 'Guardar cambios' : 'Crear pocket';
+      bodyHtml = renderPocketFormBody(modalState, esc);
+      if (modalState.pocketId && !modalState.confirmDelete) {
+        extraFooterHtml = '<button type="button" data-testid="btn-fin-pocket-ask-delete" data-action="fin-pocket-ask-delete" class="ds-btn ds-btn-crit mr-auto">Eliminar</button>';
+      }
+    } else if (kind === 'pocket-move') {
+      var mvPocket = finState.pockets.list.filter(function (p) { return p.id === modalState.pocketId; })[0];
+      title = (modalState.moveKind === 'gasto' ? 'Gasto de ' : 'Aportación a ') + (mvPocket ? mvPocket.label : 'pocket');
+      saveAction = 'fin-save-pocket-move';
+      saveLabel = 'Guardar';
+      bodyHtml = renderPocketMoveBody(modalState, esc);
     } else if (kind === 'pocket-transfer') {
       title = 'Mover dinero entre pockets';
       saveAction = 'fin-save-pocket-transfer';
       saveLabel = 'Guardar transferencia';
       bodyHtml = renderPocketTransferModalBody(modalState, finState, esc);
-    } else if (kind === 'pocket-override') {
-      title = 'Ajustar aportación';
-      saveAction = 'fin-save-pocket-override';
-      saveLabel = 'Guardar ajuste';
-      bodyHtml = renderPocketOverrideModalBody(modalState, Finance, esc);
-      if (modalState.hasOverride) {
-        extraFooterHtml = '<button type="button" data-testid="btn-fin-pocket-override-clear" data-action="fin-clear-pocket-override" class="ds-btn ds-btn-crit mr-auto">Quitar ajuste</button>';
-      }
     } else {
       title = modalState.txId ? 'Editar movimiento' : 'Nuevo movimiento';
       saveAction = 'fin-save-tx';
@@ -33115,8 +32663,7 @@
         amount: '',
         date: defaultDate,
         categoryId: gastoCats[0] ? gastoCats[0].id : 'otros_gastos',
-        pocketId: defaultPocketForTxType(finState, 'gasto'),
-        pocketTouched: false,
+        pocketId: '',
         note: '',
         recurring: false,
         error: ''
@@ -33145,7 +32692,6 @@
         date: existingTx.date,
         categoryId: existingTx.categoryId,
         pocketId: existingTx.pocketId || '',
-        pocketTouched: true,
         note: existingTx.note || '',
         recurring: Boolean(existingTx.recurring),
         error: ''
@@ -33192,9 +32738,6 @@
       var stillValid = validCats.some(function (c) { return c.id === fui.modal.categoryId; });
       if (!stillValid) {
         fui.modal.categoryId = validCats[0] ? validCats[0].id : (newType === 'ingreso' ? 'otros_ingresos' : 'otros_gastos');
-      }
-      if (!fui.modal.pocketTouched) {
-        fui.modal.pocketId = defaultPocketForTxType(finState, newType);
       }
       fui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -33382,213 +32925,109 @@
       return true;
     }
 
-    if (action === 'fin-open-pockets-config') {
-      var isInitial = finState.pockets.startMonth === null;
-      var curAmounts = Finance.getPocketAmounts(finState, viewMonth);
-      var initBals = finState.pockets.initialBalances || {};
-      var pkList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
-      var configRows = [];
-      for (var pi = 0; pi < pkList.length; pi++) {
-        var pkItem = pkList[pi];
-        var initVal = Object.prototype.hasOwnProperty.call(initBals, pkItem.id) ? initBals[pkItem.id] : 0;
-        configRows.push({
-          id: pkItem.id,
-          tempKey: pkItem.id,
-          label: pkItem.label,
-          mode: pkItem.mode,
-          sweepTo: pkItem.sweepTo || '',
-          colorSlot: pkItem.colorSlot,
-          amount: curAmounts[pkItem.id] ? formatCentsInput(curAmounts[pkItem.id]) : '',
-          initialBalance: initVal !== 0 ? formatSignedCentsInput(initVal) : '',
-          removed: false
-        });
+    if (action === 'fin-pocket-new' || action === 'fin-pocket-edit') {
+      var edPocket = null;
+      if (action === 'fin-pocket-edit') {
+        var edId = getAttr(el, 'pocketId', 'data-pocket-id');
+        edPocket = finState.pockets.list.filter(function (p) { return p.id === edId; })[0] || null;
+        if (!edPocket) return true;
       }
-      fui.confirmDeleteId = null;
       fui.modal = {
         open: true,
-        kind: 'pockets-config',
-        isInitial: isInitial,
-        startMonth: finState.pockets.startMonth || viewMonth,
-        effectiveMonth: viewMonth,
-        rows: configRows,
-        nextTempSeq: 1,
+        kind: 'pocket',
+        pocketId: edPocket ? edPocket.id : '',
+        label: edPocket ? edPocket.label : '',
+        originalLabel: edPocket ? edPocket.label : '',
+        amount: edPocket ? formatSignedCentsInput(edPocket.initialCents) : '',
+        icon: edPocket ? edPocket.icon : null,
+        colorSlot: edPocket ? edPocket.colorSlot : 1,
+        confirmDelete: false,
         error: ''
       };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
     }
 
-    if (action === 'fin-pocket-add') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
-      var addRows = Array.isArray(fui.modal.rows) ? fui.modal.rows : [];
-      var activeNow = 0;
-      for (var ai = 0; ai < addRows.length; ai++) {
-        if (addRows[ai] && !addRows[ai].removed) activeNow++;
-      }
-      if (activeNow >= 12) return true;
-      var seq = Number(fui.modal.nextTempSeq) || 1;
-      fui.modal.nextTempSeq = seq + 1;
-      addRows.push({
-        id: null,
-        tempKey: 'tmp_' + seq,
-        label: '',
-        mode: 'topup',
-        sweepTo: '',
-        colorSlot: (activeNow % 8) + 1,
+    if (action === 'fin-pocket-icon-file') return true; // lo gestiona handleChange
+
+    if (action === 'fin-pocket-icon-clear' || action === 'fin-pocket-ask-delete' || action === 'fin-pocket-cancel-delete') {
+      if (!fui.modal || fui.modal.kind !== 'pocket') return true;
+      if (action === 'fin-pocket-icon-clear') fui.modal.icon = null;
+      else fui.modal.confirmDelete = action === 'fin-pocket-ask-delete';
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-pocket-move') {
+      fui.modal = {
+        open: true,
+        kind: 'pocket-move',
+        pocketId: getAttr(el, 'pocketId', 'data-pocket-id'),
+        moveKind: getAttr(el, 'kind', 'data-kind') === 'gasto' ? 'gasto' : 'aportacion',
         amount: '',
-        initialBalance: '',
-        removed: false
-      });
-      fui.modal.rows = addRows;
-      fui.modal.error = '';
+        note: '',
+        error: ''
+      };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
     }
 
-    if (action === 'fin-pocket-remove') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
-      var remIdx = Number(getAttr(el, 'pocketIndex', 'data-pocket-index'));
-      if (Array.isArray(fui.modal.rows) && Number.isInteger(remIdx) && remIdx >= 0 && remIdx < fui.modal.rows.length) {
-        fui.modal.rows[remIdx].removed = true;
-        fui.modal.error = '';
-      }
-      if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      return true;
-    }
-
-    if (action === 'fin-save-pockets') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pockets-config') return true;
-      var mp = fui.modal;
-      var cfgRows = Array.isArray(mp.rows) ? mp.rows : [];
-      var workingPk = finState;
-
+    if (action === 'fin-save-pocket' || action === 'fin-pocket-delete' || action === 'fin-save-pocket-move') {
+      var pm = fui.modal;
+      if (!pm || !pm.open || pm.kind !== (action === 'fin-save-pocket-move' ? 'pocket-move' : 'pocket')) return true;
+      var nextPk;
+      var pkToast;
       try {
-        // 1. Deletions via deletePocket
-        for (var di = 0; di < cfgRows.length; di++) {
-          var dRow = cfgRows[di];
-          if (dRow && dRow.removed && dRow.id) {
-            workingPk = Finance.deletePocket(workingPk, dRow.id);
-          }
-        }
-
-        var activeRows = [];
-        for (var ri = 0; ri < cfgRows.length; ri++) {
-          if (cfgRows[ri] && !cfgRows[ri].removed) {
-            activeRows.push(cfgRows[ri]);
-          }
-        }
-        if (activeRows.length === 0) {
-          throw new Error('Debe haber al menos un pocket configurado.');
-        }
-
-        // Resolve deterministic IDs and parse amounts/initialBalances
-        var usedPkIds = {};
-        for (var ui = 0; ui < workingPk.pockets.list.length; ui++) {
-          usedPkIds[workingPk.pockets.list[ui].id] = true;
-        }
-        var keyToFinalId = {};
-        var prepared = [];
-        for (var ar = 0; ar < activeRows.length; ar++) {
-          var rowObj = activeRows[ar];
-          var trimmedLabel = typeof rowObj.label === 'string' ? rowObj.label.trim() : '';
-          if (!trimmedLabel) {
-            throw new Error('Escribe un nombre para cada pocket.');
-          }
-          var parsedAmount = parseNonNegEurosToCents(rowObj.amount, Finance);
-          if (parsedAmount === null) {
-            throw new Error('Importe mensual no válido en «' + trimmedLabel + '».');
-          }
-          var parsedInitial = 0;
-          if (mp.isInitial) {
-            parsedInitial = parseSignedEurosToCents(rowObj.initialBalance, Finance);
-            if (parsedInitial === null) {
-              throw new Error('Saldo actual no válido en «' + trimmedLabel + '».');
-            }
-          }
-
-          var finalId = rowObj.id;
-          if (!finalId) {
-            var baseSlug = slugifyPocketId(trimmedLabel);
-            var cand = baseSlug;
-            var suf = 2;
-            while (usedPkIds[cand]) {
-              var sufStr = '_' + suf;
-              cand = baseSlug.slice(0, 40 - sufStr.length) + sufStr;
-              suf++;
-            }
-            usedPkIds[cand] = true;
-            finalId = cand;
-          }
-          var mapKey = rowObj.id || rowObj.tempKey;
-          if (mapKey) keyToFinalId[mapKey] = finalId;
-
-          prepared.push({
-            id: finalId,
-            label: trimmedLabel,
-            mode: rowObj.mode || 'topup',
-            sweepToRaw: rowObj.sweepTo || '',
-            colorSlot: rowObj.colorSlot,
-            amountCents: parsedAmount,
-            initialBalanceCents: parsedInitial
-          });
-        }
-
-        // 2. upsertPocket for non-sweep pockets
-        for (var ns = 0; ns < prepared.length; ns++) {
-          if (prepared[ns].mode !== 'sweep') {
-            workingPk = Finance.upsertPocket(workingPk, {
-              id: prepared[ns].id,
-              label: prepared[ns].label,
-              mode: prepared[ns].mode,
-              colorSlot: prepared[ns].colorSlot,
-              sweepTo: null
-            });
-          }
-        }
-
-        // 3. upsertPocket for sweep pockets
-        for (var sw = 0; sw < prepared.length; sw++) {
-          if (prepared[sw].mode === 'sweep') {
-            var resolvedTarget = keyToFinalId[prepared[sw].sweepToRaw] || prepared[sw].sweepToRaw || '';
-            workingPk = Finance.upsertPocket(workingPk, {
-              id: prepared[sw].id,
-              label: prepared[sw].label,
-              mode: 'sweep',
-              colorSlot: prepared[sw].colorSlot,
-              sweepTo: resolvedTarget
-            });
-          }
-        }
-
-        // 4. Amounts (setupPockets on initial setup, setPocketAmounts on edit)
-        var amountsMap = {};
-        var initMap = {};
-        for (var am = 0; am < prepared.length; am++) {
-          amountsMap[prepared[am].id] = prepared[am].amountCents;
-          if (mp.isInitial) {
-            initMap[prepared[am].id] = prepared[am].initialBalanceCents;
-          }
-        }
-
-        if (mp.isInitial) {
-          workingPk = Finance.setupPockets(workingPk, {
-            startMonth: mp.startMonth,
-            amounts: amountsMap,
-            initialBalances: initMap
-          });
+        if (action === 'fin-pocket-delete') {
+          nextPk = Finance.deletePocket(finState, pm.pocketId);
+          pkToast = 'Pocket eliminado';
+          if (fui.filterPocket === pm.pocketId) fui.filterPocket = 'all';
+        } else if (action === 'fin-save-pocket') {
+          var initCents = parseSignedEurosToCents(pm.amount, Finance);
+          if (initCents === null) throw new Error('Introduce una cantidad válida (p. ej. 150 o 42,50).');
+          nextPk = Finance.savePocket(finState, { id: pm.pocketId, label: pm.label, initialCents: initCents, icon: pm.icon });
+          pkToast = pm.pocketId ? 'Pocket guardado' : 'Pocket creado';
         } else {
-          workingPk = Finance.setPocketAmounts(workingPk, viewMonth, amountsMap);
+          nextPk = Finance.addPocketMovement(finState, {
+            pocketId: pm.pocketId,
+            kind: pm.moveKind,
+            amountCents: Finance.parseAmountToCents(pm.amount),
+            note: pm.note,
+            date: todayIso
+          }, getNowIso(ctx));
+          pkToast = pm.moveKind === 'gasto' ? 'Gasto guardado' : 'Aportación guardada';
         }
       } catch (err) {
-        mp.error = (err && err.message) ? String(err.message) : 'No se pudieron guardar los pockets.';
+        pm.error = (err && err.message) ? String(err.message) : 'No se pudo guardar.';
         if (typeof ctx.renderModals === 'function') ctx.renderModals();
         return true;
       }
-
       fui.modal = null;
-      commitFinanceState(ctx, state, workingPk);
+      commitFinanceState(ctx, state, nextPk);
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      if (typeof ctx.showToast === 'function') ctx.showToast('Pockets guardados');
+      if (typeof ctx.showToast === 'function') ctx.showToast(pkToast);
+      return true;
+    }
+
+    if (action === 'fin-pocket-toggle') {
+      var togId = getAttr(el, 'pocketId', 'data-pocket-id');
+      if (!fui.openPockets || typeof fui.openPockets !== 'object') fui.openPockets = {};
+      fui.openPockets[togId] = !fui.openPockets[togId];
+      fui.confirmPocketEntry = null;
+      if (typeof ctx.render === 'function') ctx.render();
+      return true;
+    }
+
+    if (action === 'fin-pocket-entry-ask-delete' || action === 'fin-pocket-entry-cancel-delete') {
+      fui.confirmPocketEntry = action === 'fin-pocket-entry-ask-delete' ? getAttr(el, 'entryKey', 'data-entry-key') : null;
+      if (typeof ctx.render === 'function') ctx.render();
+      return true;
+    }
+
+    if (action === 'fin-pocket-entry-delete') {
+      fui.confirmPocketEntry = null;
+      commitFinanceState(ctx, state, Finance.deletePocketMovement(finState, getAttr(el, 'entrySource', 'data-entry-source'), getAttr(el, 'entryId', 'data-entry-id')));
+      if (typeof ctx.showToast === 'function') ctx.showToast('Movimiento eliminado');
       return true;
     }
 
@@ -33641,85 +33080,6 @@
       return true;
     }
 
-    if (action === 'fin-delete-transfer') {
-      var delTrId = getAttr(el, 'transferId', 'data-transfer-id');
-      if (!delTrId) return true;
-      var nextAfterDelTr = Finance.deletePocketTransfer(finState, delTrId);
-      commitFinanceState(ctx, state, nextAfterDelTr);
-      if (typeof ctx.showToast === 'function') ctx.showToast('Transferencia eliminada');
-      return true;
-    }
-
-    if (action === 'fin-open-pocket-override') {
-      var ovPid = getAttr(el, 'pocketId', 'data-pocket-id');
-      var ovLedger = Finance.getPocketsLedger(finState, viewMonth, todayIso);
-      var ovEntry = null;
-      for (var oi = 0; oi < ovLedger.pockets.length; oi++) {
-        if (ovLedger.pockets[oi].id === ovPid) {
-          ovEntry = ovLedger.pockets[oi];
-          break;
-        }
-      }
-      if (!ovEntry) return true;
-      fui.confirmDeleteId = null;
-      fui.modal = {
-        open: true,
-        kind: 'pocket-override',
-        pocketId: ovEntry.id,
-        pocketLabel: ovEntry.label,
-        month: viewMonth,
-        calculatedCents: ovEntry.calculatedContributionCents,
-        hasOverride: Boolean(ovEntry.overridden),
-        amount: formatSignedCentsInput(ovEntry.contributionCents),
-        error: ''
-      };
-      if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      return true;
-    }
-
-    if (action === 'fin-save-pocket-override') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pocket-override') return true;
-      var mo = fui.modal;
-      var rawOv = typeof mo.amount === 'string' ? mo.amount.trim() : '';
-      var ovCents = rawOv ? parseNonNegEurosToCents(rawOv, Finance) : null;
-      if (ovCents === null) {
-        mo.error = 'Introduce un importe válido mayor o igual que cero (p. ej. 150,00 o 0).';
-        if (typeof ctx.renderModals === 'function') ctx.renderModals();
-        return true;
-      }
-      var nextAfterOv;
-      try {
-        nextAfterOv = Finance.setPocketOverride(finState, mo.month || viewMonth, mo.pocketId, ovCents);
-      } catch (err) {
-        mo.error = (err && err.message) ? String(err.message) : 'No se pudo guardar el ajuste.';
-        if (typeof ctx.renderModals === 'function') ctx.renderModals();
-        return true;
-      }
-      fui.modal = null;
-      commitFinanceState(ctx, state, nextAfterOv);
-      if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      if (typeof ctx.showToast === 'function') ctx.showToast('Aportación ajustada');
-      return true;
-    }
-
-    if (action === 'fin-clear-pocket-override') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'pocket-override') return true;
-      var moc = fui.modal;
-      var nextAfterClearOv;
-      try {
-        nextAfterClearOv = Finance.setPocketOverride(finState, moc.month || viewMonth, moc.pocketId, null);
-      } catch (err) {
-        moc.error = (err && err.message) ? String(err.message) : 'No se pudo quitar el ajuste.';
-        if (typeof ctx.renderModals === 'function') ctx.renderModals();
-        return true;
-      }
-      fui.modal = null;
-      commitFinanceState(ctx, state, nextAfterClearOv);
-      if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      if (typeof ctx.showToast === 'function') ctx.showToast('Ajuste eliminado');
-      return true;
-    }
-
     if (action === 'fin-clear-filters') {
       fui.search = '';
       fui.filterType = 'all';
@@ -33749,51 +33109,6 @@
       return true;
     }
 
-    if (action === 'fin-pocket-row-field') {
-      var rowIdx = Number(getAttr(el, 'pocketIndex', 'data-pocket-index'));
-      var rowField = getAttr(el, 'field', 'data-field');
-      if (Array.isArray(fui.modal.rows) && Number.isInteger(rowIdx) && rowIdx >= 0 && rowIdx < fui.modal.rows.length) {
-        var row = fui.modal.rows[rowIdx];
-        var strVal = typeof el.value === 'string' ? el.value : (el.value != null ? String(el.value) : '');
-        if (rowField === 'pk-label') {
-          row.label = strVal;
-        } else if (rowField === 'pk-mode') {
-          row.mode = strVal;
-          if (strVal === 'sweep') {
-            var selfKey = row.id || row.tempKey;
-            var hasValidTarget = fui.modal.rows.some(function (other) {
-              if (!other || other.removed || other.mode === 'sweep') return false;
-              var otherKey = other.id || other.tempKey;
-              return otherKey !== selfKey && otherKey === row.sweepTo;
-            });
-            if (!hasValidTarget) {
-              var fallbackTarget = '';
-              for (var ti = 0; ti < fui.modal.rows.length; ti++) {
-                var candRow = fui.modal.rows[ti];
-                if (!candRow || candRow.removed || candRow.mode === 'sweep') continue;
-                var candKey = candRow.id || candRow.tempKey;
-                if (candKey && candKey !== selfKey) {
-                  fallbackTarget = candKey;
-                  break;
-                }
-              }
-              row.sweepTo = fallbackTarget;
-            }
-          } else {
-            row.sweepTo = '';
-          }
-        } else if (rowField === 'pk-sweep-to') {
-          row.sweepTo = strVal;
-        } else if (rowField === 'pk-amount') {
-          row.amount = strVal;
-        } else if (rowField === 'pk-initial') {
-          row.initialBalance = strVal;
-        }
-        fui.modal.error = '';
-      }
-      return true;
-    }
-
     var field = getAttr(el, 'field', 'data-field');
     if (field === 'recurring') {
       fui.modal.recurring = Boolean(el.checked);
@@ -33801,13 +33116,10 @@
     } else if (
       field === 'amount' || field === 'date' || field === 'categoryId' ||
       field === 'note' || field === 'label' || field === 'type' ||
-      field === 'pocketId' || field === 'startMonth' ||
+      field === 'pocketId' ||
       field === 'fromPocketId' || field === 'toPocketId'
     ) {
       fui.modal[field] = typeof el.value === 'string' ? el.value : (el.value != null ? String(el.value) : '');
-      if (field === 'pocketId') {
-        fui.modal.pocketTouched = true;
-      }
       fui.modal.error = '';
     }
     return true;
@@ -33817,7 +33129,7 @@
     if (!el || !ctx || typeof ctx !== 'object') return false;
     var action = getAttr(el, 'action', 'data-action');
 
-    if (action === 'fin-field' || action === 'fin-budget-field' || action === 'fin-pocket-row-field') {
+    if (action === 'fin-field' || action === 'fin-budget-field') {
       return applyModalField(el, ctx);
     }
 
@@ -33835,11 +33147,19 @@
     if (!el || !ctx || typeof ctx !== 'object') return false;
     var action = getAttr(el, 'action', 'data-action');
 
-    if (action === 'fin-pocket-row-field') {
-      applyModalField(el, ctx);
-      if (getAttr(el, 'field', 'data-field') === 'pk-mode' && typeof ctx.renderModals === 'function') {
-        ctx.renderModals();
-      }
+    if (action === 'fin-pocket-icon-file') {
+      var iconModal = ensureFinUi(ctx).modal;
+      var iconFile = el.files && el.files[0];
+      if (!iconModal || iconModal.kind !== 'pocket' || !iconFile) return true;
+      pocketIconFromFile(iconFile).then(function (dataUrl) {
+        iconModal.icon = dataUrl;
+        iconModal.error = '';
+      }, function (err) {
+        iconModal.error = err.message;
+      }).then(function () {
+        // Solo repinta si sigue abierto el mismo formulario.
+        if (ensureFinUi(ctx).modal === iconModal && typeof ctx.renderModals === 'function') ctx.renderModals();
+      });
       return true;
     }
 
