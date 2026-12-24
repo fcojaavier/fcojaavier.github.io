@@ -20305,7 +20305,7 @@
   }
 
   function createDefaultPocketsState() {
-    return { version: POCKETS_VERSION, list: [], moves: [], transfers: [] };
+    return { version: POCKETS_VERSION, mainId: null, list: [], moves: [], transfers: [] };
   }
 
   function createDefaultFinanceState() {
@@ -20620,6 +20620,8 @@
         const rawPocketId = typeof rt.pocketId === 'string' ? rt.pocketId.trim() : '';
         const pocketId = (rawPocketId && pocketMap[rawPocketId]) ? rawPocketId : null;
 
+        const alloc = (type === 'ingreso' && Array.isArray(rt.split)) ? normalizeSplit(rt.split, rt.amountCents, pocketMap) : null;
+
         let id = typeof rt.id === 'string' ? rt.id.trim().slice(0, MAX_ID_LEN) : '';
         if (!id) {
           id = 'tx-' + date + '-' + type + '-' + rt.amountCents + '-' + i;
@@ -20644,7 +20646,8 @@
           type: type,
           amountCents: rt.amountCents,
           categoryId: categoryId,
-          pocketId: pocketId,
+          pocketId: alloc ? alloc.pocketId : pocketId,
+          split: alloc ? alloc.split : null,
           note: note,
           recurring: recurring,
           recurringFrom: recurringFrom,
@@ -20865,6 +20868,7 @@
       amountCents: input.amountCents,
       categoryId: cat.id,
       pocketId: pocketId,
+      split: type === 'ingreso' && Array.isArray(input.split) ? input.split : null,
       note: note,
       recurring: recurring,
       recurringFrom: recurringFrom,
@@ -20949,6 +20953,29 @@
     return Number.isInteger(v) && Math.abs(v) <= MAX_AMOUNT_CENTS;
   }
 
+  // Reparto de un ingreso entre pockets. Devuelve { pocketId, split }: una sola parte que cubre
+  // todo el importe se guarda como pocketId; varias, como split.
+  function normalizeSplit(rawSplit, amountCents, pocketMap) {
+    const parts = [];
+    const seen = new Set();
+    let sum = 0;
+    (Array.isArray(rawSplit) ? rawSplit : []).forEach(function (p) {
+      if (!isPlainObject(p) || !pocketMap[p.pocketId] || seen.has(p.pocketId) || !isValidAmountCents(p.amountCents)) return;
+      if (sum + p.amountCents > amountCents) return;
+      seen.add(p.pocketId);
+      sum += p.amountCents;
+      parts.push({ pocketId: p.pocketId, amountCents: p.amountCents });
+    });
+    if (parts.length === 1 && sum === amountCents) return { pocketId: parts[0].pocketId, split: null };
+    return { pocketId: null, split: parts.length ? parts : null };
+  }
+
+  // Partes de un movimiento en pockets: [{ pocketId, amountCents }]; vacío si no está en ninguno.
+  function getAllocation(tx) {
+    if (tx.split) return tx.split;
+    return tx.pocketId ? [{ pocketId: tx.pocketId, amountCents: tx.amountCents }] : [];
+  }
+
   function sanitizePocketsV2(raw) {
     const list = [];
     const seen = new Set();
@@ -20997,6 +21024,8 @@
 
     const out = {
       version: POCKETS_VERSION,
+      // Pocket del gasto corriente: de él salen los gastos por defecto y a él va el resto de un ingreso.
+      mainId: map[raw.mainId] ? raw.mainId : null,
       list: list,
       moves: moves,
       transfers: sanitizePocketTransfers(raw.transfers, map)
@@ -21108,11 +21137,12 @@
       throw new Error('Ya existe un pocket con ese nombre.');
     }
     const fields = { label: label, initialCents: data.initialCents, icon: data.icon || null, goalCents: isValidAmountCents(data.goalCents) ? data.goalCents : null };
+    const mainPatch = function (id) { return data.main ? { mainId: id } : {}; };
 
     if (existing) {
-      return withPockets(base, {
+      return withPockets(base, Object.assign({
         list: base.pockets.list.map(function (p) { return p.id === existing.id ? Object.assign({}, p, fields) : p; })
-      });
+      }, mainPatch(existing.id)));
     }
     if (base.pockets.list.length >= MAX_POCKETS) {
       throw new Error('Has alcanzado el máximo de ' + MAX_POCKETS + ' pockets.');
@@ -21122,9 +21152,15 @@
     for (let s = 1; s <= 8; s++) {
       if (usedSlots.indexOf(s) === -1) { slot = s; break; }
     }
-    return withPockets(base, {
-      list: base.pockets.list.concat([Object.assign({ id: makePocketRecordId('pk_'), colorSlot: slot, countFrom: null }, fields)])
-    });
+    const newId = makePocketRecordId('pk_');
+    return withPockets(base, Object.assign({
+      list: base.pockets.list.concat([Object.assign({ id: newId, colorSlot: slot, countFrom: null }, fields)])
+    }, mainPatch(newId)));
+  }
+
+  function setMainPocket(fs, id) {
+    const base = sanitizeFinanceState(fs);
+    return withPockets(base, { mainId: requirePocket(base, id).id });
   }
 
   // Borra el pocket y sus aportaciones. Sus gastos siguen en los movimientos del mes (sin pocket)
@@ -21156,31 +21192,24 @@
     }, transactions);
   }
 
-  // Crea (sin id) o edita (con id) una aportación. Los gastos son transacciones: upsertTransaction.
-  function savePocketContribution(fs, input, nowIso) {
+  // Edita una aportación del sistema anterior a v2.7. Las nuevas entradas son ingresos o traspasos.
+  function savePocketContribution(fs, input) {
     const base = sanitizeFinanceState(fs);
     const data = isPlainObject(input) ? input : {};
-    const existing = data.id ? base.pockets.moves.filter(function (m) { return m.id === data.id; })[0] : null;
-    if (data.id && !existing) throw new Error('Esa aportación ya no existe.');
-    const pocket = requirePocket(base, existing ? existing.pocketId : data.pocketId);
+    const existing = base.pockets.moves.filter(function (m) { return m.id === data.id; })[0];
+    if (!existing) throw new Error('Esa aportación ya no existe.');
     const note = typeof data.note === 'string' ? data.note.trim().slice(0, MAX_NOTE_LEN) : '';
     if (!note) throw new Error('Escribe un concepto.');
     if (!isValidAmountCents(data.amountCents)) throw new Error('Introduce una cantidad válida mayor que cero (p. ej. 42,50).');
     if (!isValidIsoDate(data.date)) throw new Error('La fecha no es válida.');
-    if (!existing && base.pockets.moves.length >= MAX_POCKET_MOVES) throw new Error('Has alcanzado el máximo de aportaciones.');
-    const record = {
-      id: existing ? existing.id : makePocketRecordId('pm-'),
-      pocketId: pocket.id,
+    const record = Object.assign({}, existing, {
       date: data.date,
       // Una salida heredada (traspaso a un pocket eliminado) conserva su signo al editarla.
-      amountCents: existing && existing.amountCents < 0 ? -data.amountCents : data.amountCents,
-      note: note,
-      createdAt: existing ? existing.createdAt : nowIso
-    };
+      amountCents: existing.amountCents < 0 ? -data.amountCents : data.amountCents,
+      note: note
+    });
     return withPockets(base, {
-      moves: existing
-        ? base.pockets.moves.map(function (m) { return m.id === existing.id ? record : m; })
-        : base.pockets.moves.concat([record])
+      moves: base.pockets.moves.map(function (m) { return m.id === existing.id ? record : m; })
     });
   }
 
@@ -21211,9 +21240,10 @@
     }
     const catMap = buildCategoryMap(base.customCategories);
     base.transactions.forEach(function (tx) {
-      if (!tx.pocketId) return;
       const cat = catMap[tx.categoryId];
-      push(tx.pocketId, 'tx', tx, tx.type === 'gasto' ? -tx.amountCents : tx.amountCents, tx.note || (cat ? cat.label : 'Movimiento'), tx.note && cat ? cat.label : '');
+      getAllocation(tx).forEach(function (part) {
+        push(part.pocketId, 'tx', tx, tx.type === 'gasto' ? -part.amountCents : part.amountCents, tx.note || (cat ? cat.label : 'Movimiento'), tx.note && cat ? cat.label : '');
+      });
     });
     base.pockets.moves.forEach(function (m) {
       push(m.pocketId, 'move', m, m.amountCents, m.note || 'Aportación');
@@ -21496,8 +21526,8 @@
       if (categoryId && tx.categoryId !== categoryId) continue;
       if (rawPocketFilter) {
         if (rawPocketFilter === 'none') {
-          if (tx.pocketId !== null) continue;
-        } else if (tx.pocketId !== rawPocketFilter) {
+          if (getAllocation(tx).length) continue;
+        } else if (!getAllocation(tx).some(function (p) { return p.pocketId === rawPocketFilter; })) {
           continue;
         }
       }
@@ -21509,6 +21539,24 @@
       out.push(tx);
     }
 
+    return out;
+  }
+
+  // Un recurrente propone el importe y el reparto de la última vez; si nunca tuvo pocket,
+  // va al del gasto corriente.
+  function resolveRecurring(base, template, month) {
+    let last = template;
+    base.transactions.forEach(function (tx) {
+      if (tx.recurringFrom === template.id && tx.date.slice(0, 7) < month && tx.date > last.date) last = tx;
+    });
+    const out = Object.assign({}, template, {
+      amountCents: last.amountCents,
+      categoryId: last.categoryId,
+      note: last.note,
+      pocketId: last.pocketId,
+      split: last.split
+    });
+    if (!getAllocation(out).length) out.pocketId = base.pockets.mainId;
     return out;
   }
 
@@ -21528,9 +21576,42 @@
       const tplMonth = tx.date.slice(0, 7);
       if (month <= tplMonth) continue;
       if (materializedIds.has(tx.id)) continue;
-      pending.push(Object.assign({}, tx));
+      pending.push(resolveRecurring(base, tx, month));
     }
     return pending;
+  }
+
+  // Lista única de movimientos: ingresos, gastos, traspasos y aportaciones antiguas.
+  function listMovements(fs, filters) {
+    const base = sanitizeFinanceState(fs);
+    const opts = isPlainObject(filters) ? filters : {};
+    const set = function (v) { return typeof v === 'string' && v && v !== 'all' ? v : ''; };
+    const out = opts.type === 'traspaso' ? [] : listTransactions(base, opts).map(function (tx) {
+      return { source: 'tx', id: tx.id, date: tx.date, createdAt: tx.createdAt, tx: tx };
+    });
+    const onlyTx = opts.type === 'gasto' || opts.type === 'ingreso' || set(opts.categoryId) || opts.pocketId === 'none';
+    if (!onlyTx) {
+      const labels = buildPocketMap(base.pockets.list);
+      const pocket = set(opts.pocketId);
+      const query = typeof opts.search === 'string' && opts.search.trim() ? normalizeText(opts.search) : '';
+      const add = function (source, rec, ids, detail) {
+        if (opts.month && rec.date.slice(0, 7) !== opts.month) return;
+        if (pocket && ids.indexOf(pocket) === -1) return;
+        if (query && normalizeText(rec.note + ' ' + detail).indexOf(query) === -1) return;
+        out.push({ source: source, id: rec.id, date: rec.date, createdAt: rec.createdAt, amountCents: rec.amountCents, note: rec.note, detail: detail });
+      };
+      base.pockets.transfers.forEach(function (t) {
+        add('transfer', t, [t.fromPocketId, t.toPocketId], 'De ' + labels[t.fromPocketId].label + ' a ' + labels[t.toPocketId].label);
+      });
+      base.pockets.moves.forEach(function (m) {
+        add('move', m, [m.pocketId], (m.amountCents < 0 ? 'Salida de ' : 'Aportación a ') + labels[m.pocketId].label);
+      });
+    }
+    return out.sort(function (a, b) {
+      if (a.date !== b.date) return a.date > b.date ? -1 : 1;
+      if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt ? -1 : 1;
+      return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+    });
   }
 
   function getMonthSummary(fs, monthArg, todayIso) {
@@ -21543,9 +21624,7 @@
     const monthTxs = [];
     let income = 0;
     let expense = 0;
-    let variableExpense = 0; // cotidiano hasta hoy: sin recurrentes, puntuales ni pockets
-    let pocketExpense = 0;
-    let pocketIncome = 0;
+    let variableExpense = 0; // corriente hasta hoy: sin recurrentes, puntuales ni gastos de otros pockets
     const spendByPocket = Object.create(null);
     let recurringInMonthExpense = 0;
     let recurringInMonthIncome = 0;
@@ -21557,7 +21636,6 @@
       monthTxs.push(tx);
       if (tx.type === 'ingreso') {
         income += tx.amountCents;
-        if (tx.pocketId) pocketIncome += tx.amountCents;
         if (tx.recurring || tx.recurringFrom) {
           recurringInMonthIncome += tx.amountCents;
         }
@@ -21565,15 +21643,12 @@
         expense += tx.amountCents;
         if (tx.recurring || tx.recurringFrom) {
           recurringInMonthExpense += tx.amountCents;
-        } else if (!tx.pocketId && !tx.oneOff && tx.date <= today) {
+        } else if ((!tx.pocketId || tx.pocketId === base.pockets.mainId) && !tx.oneOff && tx.date <= today) {
           variableExpense += tx.amountCents;
         }
-        if (tx.pocketId) {
-          pocketExpense += tx.amountCents;
-          spendByPocket[tx.pocketId] = (spendByPocket[tx.pocketId] || 0) + tx.amountCents;
-        } else {
-          spendByCat[tx.categoryId] = (spendByCat[tx.categoryId] || 0) + tx.amountCents;
-        }
+        const spendPocket = tx.pocketId || '';
+        spendByPocket[spendPocket] = (spendByPocket[spendPocket] || 0) + tx.amountCents;
+        spendByCat[tx.categoryId] = (spendByCat[tx.categoryId] || 0) + tx.amountCents;
       }
     }
 
@@ -21598,7 +21673,7 @@
       const cat = catMap[catId] || DEFAULT_CATEGORY_MAP.otros_gastos;
       const amount = spendByCat[catId] || 0;
       const budget = Object.prototype.hasOwnProperty.call(base.budgets, catId) ? base.budgets[catId] : null;
-      const pct = expense > pocketExpense ? Math.round((amount / (expense - pocketExpense)) * 1000) / 10 : 0;
+      const pct = expense > 0 ? Math.round((amount / expense) * 1000) / 10 : 0;
 
       let budgetPct = null;
       let status = null;
@@ -21633,15 +21708,11 @@
     const pendingRecurring = computePendingRecurring(base, month);
     let pendingRecExpense = 0;
     let pendingRecIncome = 0;
-    let freePendingExpense = 0;
-    let freePendingIncome = 0;
     for (let i = 0; i < pendingRecurring.length; i++) {
       if (pendingRecurring[i].type === 'ingreso') {
         pendingRecIncome += pendingRecurring[i].amountCents;
-        if (!pendingRecurring[i].pocketId) freePendingIncome += pendingRecurring[i].amountCents;
       } else {
         pendingRecExpense += pendingRecurring[i].amountCents;
-        if (!pendingRecurring[i].pocketId) freePendingExpense += pendingRecurring[i].amountCents;
       }
     }
 
@@ -21664,34 +21735,13 @@
       projectedBalance = balance;
     }
 
-    // Libre = ingresos (registrados y previstos) − gasto del mes − recurrentes pendientes − aportado a pockets.
-    // Lo que entra o sale directamente de un pocket no cuenta aquí: ya está en su saldo.
-    let contributionsCents = 0;
-    base.pockets.moves.forEach(function (m) {
-      // «pm-tr-»: traspaso con un pocket ya eliminado, no es dinero nuevo.
-      if (m.date.slice(0, 7) === month && m.id.indexOf('pm-tr-') !== 0) contributionsCents += m.amountCents;
-    });
-    const everydayExpense = expense - pocketExpense;
-    const freeIncome = income - pocketIncome + freePendingIncome;
-    const [fy, fm] = month.split('-').map(Number);
-
     return {
       month: month,
       income: income,
       expense: expense,
-      everydayExpense: everydayExpense,
-      pocketExpense: pocketExpense,
       byPocket: Object.keys(spendByPocket).map(function (id) {
         return { pocketId: id, amount: spendByPocket[id] };
       }).sort(function (a, b) { return b.amount - a.amount; }),
-      free: {
-        incomeCents: freeIncome,
-        pendingIncomeCents: freePendingIncome,
-        pendingExpenseCents: freePendingExpense,
-        contributionsCents: contributionsCents,
-        totalCents: freeIncome - everydayExpense - freePendingExpense - contributionsCents,
-        daysLeft: month === todayMonth ? getDaysInMonth(fy, fm) - Number(today.slice(8, 10)) + 1 : getDaysInMonth(fy, fm)
-      },
       balance: balance,
       savingsRatePct: savingsRatePct,
       byCategory: byCategory,
@@ -21767,6 +21817,7 @@
     if (alreadyExists) return base;
 
     const targetDate = recurringDateFor(template, month);
+    const source = resolveRecurring(base, template, month);
 
     const ts = (typeof nowIso === 'string' && nowIso.trim()) ? nowIso.trim() : new Date().toISOString();
     const copyId = ('tx-rec-' + tplId + '-' + month).slice(0, MAX_ID_LEN);
@@ -21775,10 +21826,11 @@
       id: copyId,
       date: targetDate,
       type: template.type,
-      amountCents: template.amountCents,
-      categoryId: template.categoryId,
-      pocketId: template.pocketId,
-      note: template.note,
+      amountCents: source.amountCents,
+      categoryId: source.categoryId,
+      pocketId: source.pocketId,
+      split: source.split,
+      note: source.note,
       recurring: false,
       recurringFrom: tplId,
       createdAt: ts,
@@ -21816,8 +21868,10 @@
       const tx = rows[i];
       const cat = catMap[tx.categoryId];
       const catLabel = cat ? cat.label : tx.categoryId;
-      const pocket = tx.pocketId ? pocketMap[tx.pocketId] : null;
-      const pocketLabel = pocket ? pocket.label : '';
+      const parts = getAllocation(tx);
+      const pocketLabel = parts.map(function (p) {
+        return pocketMap[p.pocketId].label + (parts.length > 1 ? ' ' + formatCentsCsv(p.amountCents) : '');
+      }).join(' + ');
       lines.push([
         tx.date,
         tx.type,
@@ -21843,6 +21897,9 @@
     deleteTransaction: deleteTransaction,
     setBudget: setBudget,
     savePocket: savePocket,
+    setMainPocket: setMainPocket,
+    getAllocation: getAllocation,
+    listMovements: listMovements,
     deletePocket: deletePocket,
     savePocketContribution: savePocketContribution,
     deletePocketMovement: deletePocketMovement,
@@ -31482,7 +31539,7 @@
         filterType: 'all',
         filterCategory: 'all',
         filterPocket: 'all',
-        view: 'resumen',
+        view: 'pockets',
         modal: null
       };
     }
@@ -31515,13 +31572,13 @@
     return new Date().toISOString();
   }
 
-  // ---- v2.6: Finanzas en tres vistas (Resumen, Pockets y Movimientos) ----
-  var FIN_VIEWS = [['resumen', 'Resumen'], ['pockets', 'Pockets'], ['movimientos', 'Movimientos']];
+  // ---- v2.6: Finanzas en tres vistas. v2.7: todo el dinero está en pockets y cada movimiento se apunta una vez ----
+  var FIN_VIEWS = [['pockets', 'Pockets'], ['movimientos', 'Movimientos'], ['resumen', 'Resumen']];
   var FIN_SELECT_CLS = 'w-full px-2.5 py-2 text-sm font-semibold ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[44px]';
   var CHEVRON_PATH = '<path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />';
 
   function currentView(finUi) {
-    return FIN_VIEWS.some(function (v) { return v[0] === finUi.view; }) ? finUi.view : 'resumen';
+    return FIN_VIEWS.some(function (v) { return v[0] === finUi.view; }) ? finUi.view : 'pockets';
   }
 
   function formatDayMonth(iso) {
@@ -31583,85 +31640,58 @@
     );
   }
 
-  function renderFreeCard(s, viewMonth, todayIso, Finance, esc) {
-    var isPast = viewMonth < todayIso.slice(0, 7);
-    var head;
-    if (isPast) {
-      head = (
-        '<p class="ds-label m-0">Balance del mes</p>' +
-        '<p data-testid="fin-free-value" class="ds-num text-4xl font-bold m-0 mt-1 ' + (s.balance < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(signedCents(s.balance, Finance)) + '</p>'
-      );
-    } else if (s.free.incomeCents === 0) {
-      head = (
-        '<p class="ds-label m-0">Libre hasta fin de mes</p>' +
-        '<p data-testid="fin-free-value" class="text-sm ds-ink2 m-0 mt-1">Apunta tu nómina y marca «Repetir cada mes»: así sabrás cuánto puedes gastar, incluso antes de cobrar.</p>'
-      );
-    } else {
-      var f = s.free;
-      var parts = [];
-      if (viewMonth === todayIso.slice(0, 7) && f.totalCents > 0) {
-        parts.push('Unos ' + Math.floor(f.totalCents / 100 / f.daysLeft).toLocaleString('es-ES') + ' € al día hasta fin de mes');
-      }
-      if (f.pendingIncomeCents > 0) parts.push('Cuenta con ingresos que aún no has registrado');
-      head = (
-        '<p class="ds-label m-0">' + (f.totalCents < 0 ? 'Te pasas este mes en' : 'Libre hasta fin de mes') + '</p>' +
-        '<p data-testid="fin-free-value" class="ds-num text-4xl font-bold m-0 mt-1 ' + (f.totalCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(Math.abs(f.totalCents))) + '</p>' +
-        parts.map(function (p) { return '<p class="ds-meta m-0 mt-1">' + esc(p) + '</p>'; }).join('')
-      );
-    }
+  function orderedPockets(finState) {
+    var mainId = finState.pockets.mainId;
+    return finState.pockets.list.slice().sort(function (a, b) { return (b.id === mainId) - (a.id === mainId); });
+  }
 
-    var rows = '';
-    if (isPast) {
-      rows = amountRow('Ingresos', s.income, Finance, esc) +
-        amountRow('Gasto del mes', -s.everydayExpense, Finance, esc) +
-        (s.pocketExpense ? amountRow('Gastado desde pockets', -s.pocketExpense, Finance, esc) : '');
-    } else if (s.free.incomeCents > 0) {
-      rows = amountRow(s.free.pendingIncomeCents ? 'Ingresos previstos' : 'Ingresos', s.free.incomeCents, Finance, esc) +
-        amountRow('Gasto del mes', -s.everydayExpense, Finance, esc) +
-        (s.free.pendingExpenseCents ? amountRow('Recurrentes pendientes', -s.free.pendingExpenseCents, Finance, esc) : '') +
-        (s.free.contributionsCents ? amountRow('Aportado a pockets', -s.free.contributionsCents, Finance, esc) : '');
-    }
-
+  function renderMonthCard(s, viewMonth, todayIso, Finance, esc) {
     var stats = [];
-    if (viewMonth === todayIso.slice(0, 7)) {
-      stats.push(['Gasto previsto al cierre', Finance.formatCents(s.projectedExpense), 'fin-kpi-forecast']);
-    }
-    stats.push(['Total gastado', Finance.formatCents(s.expense), 'fin-kpi-expense']);
+    if (viewMonth === todayIso.slice(0, 7)) stats.push(['Gasto previsto al cierre', Finance.formatCents(s.projectedExpense), 'fin-kpi-forecast']);
     if (s.savingsRatePct !== null) stats.push(['Tasa de ahorro', formatPctES(s.savingsRatePct), 'fin-kpi-savings']);
-
     return (
-      '<section data-testid="fin-free-card" class="ds-band p-4 sm:p-5" aria-label="Resumen del mes">' +
-        head +
-        (rows ? '<ul class="list-none m-0 p-0 mt-3 ds-rule-t">' + rows + '</ul>' : '') +
-        '<dl class="m-0 mt-3 pt-3 ds-rule-t grid grid-cols-2 sm:grid-cols-3 gap-3">' + stats.map(function (st) {
-          return '<div data-testid="' + st[2] + '"><dt class="text-xs ds-ink2">' + st[0] + '</dt><dd class="ds-num text-base font-bold ds-ink m-0 mt-0.5">' + esc(st[1]) + '</dd></div>';
-        }).join('') + '</dl>' +
+      '<section data-testid="fin-month-card" class="ds-band p-4 sm:p-5" aria-label="Resumen del mes">' +
+        '<ul class="list-none m-0 p-0">' +
+          amountRow('Ingresado', s.income, Finance, esc) +
+          amountRow('Gastado', -s.expense, Finance, esc) +
+        '</ul>' +
+        '<div class="flex items-baseline justify-between gap-3 pt-3 ds-rule-t">' +
+          '<span class="text-sm font-bold ds-ink">Diferencia</span>' +
+          '<span data-testid="fin-kpi-balance" class="ds-num text-2xl font-bold ' + (s.balance < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(signedCents(s.balance, Finance)) + '</span>' +
+        '</div>' +
+        (stats.length
+          ? '<dl class="m-0 mt-3 pt-3 ds-rule-t grid grid-cols-2 gap-3">' + stats.map(function (st) {
+              return '<div data-testid="' + st[2] + '"><dt class="text-xs ds-ink2">' + st[0] + '</dt><dd class="ds-num text-base font-bold ds-ink m-0 mt-0.5">' + esc(st[1]) + '</dd></div>';
+            }).join('') + '</dl>'
+          : '') +
       '</section>'
     );
   }
 
-  function renderPendingRecurring(pending, viewMonth, todayIso, catMap, Finance, esc) {
+  function renderPendingRecurring(pending, month, todayIso, catMap, pocketMap, Finance, esc) {
     if (!pending.length) return '';
-    var many = pending.length > 1;
+    var ready = pending.filter(function (p) { return Finance.getAllocation(p).length > 0; }).length;
     var rows = pending.map(function (tpl) {
       var cat = catMap[tpl.categoryId];
-      var due = Finance.recurringDateFor(tpl, viewMonth);
+      var due = Finance.recurringDateFor(tpl, month);
+      var parts = Finance.getAllocation(tpl);
+      var where = parts.length > 1 ? 'Repartido en ' + parts.length + ' pockets' : (parts.length ? pocketMap[parts[0].pocketId].label : 'Falta elegir pocket');
       return (
-        '<li data-testid="fin-pending-recurring-item" class="flex items-center justify-between gap-2 py-1.5 ds-rule-b last:border-b-0">' +
-          '<span class="min-w-0 text-sm font-semibold ds-ink break-words">' + esc(tpl.note || (cat ? cat.label : 'Movimiento')) +
-            '<span class="block ds-meta">' + esc((due > todayIso ? 'Se espera el ' : 'Era el ') + formatDayMonth(due)) + '</span></span>' +
-          '<span class="flex items-center gap-2 shrink-0">' +
-            '<span class="ds-num text-sm font-bold tabular-nums whitespace-nowrap ' + (tpl.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink') + '">' + esc((tpl.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tpl.amountCents)) + '</span>' +
-            (many ? '<button type="button" data-testid="btn-fin-apply-recurring" data-action="fin-apply-recurring" data-template-id="' + esc(tpl.id) + '" aria-label="Registrar solo ' + esc(tpl.note || (cat ? cat.label : 'este')) + '" title="Registrar solo este" class="ds-btn ds-btn-icon">' + finIcon('check') + '</button>' : '') +
-          '</span>' +
+        '<li class="ds-rule-b last:border-b-0">' +
+          '<button type="button" data-testid="fin-pending-recurring-item" data-action="fin-review-recurring" data-template-id="' + esc(tpl.id) + '" data-month="' + esc(month) + '" title="Revisar y registrar" class="w-full min-h-[48px] py-1.5 flex items-center justify-between gap-2 text-left bg-transparent border-0 px-0 cursor-pointer">' +
+            '<span class="min-w-0 text-sm font-semibold ds-ink break-words">' + esc(tpl.note || (cat ? cat.label : 'Movimiento')) +
+              '<span class="block ds-meta">' + esc((due > todayIso ? 'Se espera el ' : 'Era el ') + formatDayMonth(due) + ' · ' + where) + '</span></span>' +
+            '<span class="ds-num text-sm font-bold whitespace-nowrap ' + (tpl.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink') + '">' + esc((tpl.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tpl.amountCents)) + '</span>' +
+          '</button>' +
         '</li>'
       );
     }).join('');
     return (
       '<section data-testid="fin-pending-recurring" class="ds-next p-4" aria-label="Recurrentes pendientes">' +
-        '<h3 class="ds-h2 m-0">' + (many ? 'Quedan ' + pending.length + ' recurrentes por registrar' : 'Queda 1 recurrente por registrar') + '</h3>' +
-        '<ul class="list-none m-0 p-0 mt-2">' + rows + '</ul>' +
-        '<button type="button" data-testid="btn-fin-apply-all" data-action="fin-apply-all-recurring" class="ds-btn ds-btn-accent w-full mt-2">' + (many ? 'Registrar los ' + pending.length : 'Registrar') + '</button>' +
+        '<h3 class="ds-h2 m-0">' + (pending.length > 1 ? 'Quedan ' + pending.length + ' recurrentes por registrar' : 'Queda 1 recurrente por registrar') + '</h3>' +
+        '<p class="text-xs ds-ink2 m-0 mt-1">Toca uno para cambiar el importe o el reparto antes de registrarlo.</p>' +
+        '<ul class="list-none m-0 p-0 mt-1">' + rows + '</ul>' +
+        (ready ? '<button type="button" data-testid="btn-fin-apply-all" data-action="fin-apply-all-recurring" data-month="' + esc(month) + '" class="ds-btn ds-btn-accent w-full mt-2">' + (ready > 1 ? 'Registrar los ' + ready : (pending.length > 1 ? 'Registrar 1' : 'Registrar')) + '</button>' : '') +
       '</section>'
     );
   }
@@ -31694,20 +31724,19 @@
 
     var pocketRows = s.byPocket.map(function (p) {
       var pk = pocketMap[p.pocketId];
-      return amountRow(pk ? pk.label : 'Pocket', -p.amount, Finance, esc);
+      return amountRow(pk ? pk.label : 'Sin pocket', -p.amount, Finance, esc);
     }).join('');
 
     return (
       '<section data-testid="fin-categories-card" class="ds-band p-4 sm:p-5" aria-label="Gastos por categoría">' +
         '<div class="flex items-center justify-between gap-2">' +
-          '<h3 class="ds-h2 m-0">Gasto del mes</h3>' +
+          '<h3 class="ds-h2 m-0">En qué has gastado</h3>' +
           '<button type="button" data-action="fin-open-budgets" class="ds-btn">Presupuestos</button>' +
         '</div>' +
         (rows ? '<ul class="list-none m-0 p-0 mt-1">' + rows + '</ul>' : '<p class="text-sm ds-ink3 m-0 mt-2">Aún no hay gastos en este mes.</p>') +
         (pocketRows
           ? '<div data-testid="fin-pocket-spend" class="ds-band2 p-3 mt-3">' +
-              '<p class="text-sm font-bold ds-ink m-0">Desde pockets: <span class="ds-num">' + esc(Finance.formatCents(s.pocketExpense)) + '</span></p>' +
-              '<p class="ds-meta m-0">No cuenta en los presupuestos</p>' +
+              '<p class="text-sm font-bold ds-ink m-0">De qué pocket ha salido</p>' +
               '<ul class="list-none m-0 p-0 mt-1">' + pocketRows + '</ul>' +
             '</div>'
           : '') +
@@ -31779,15 +31808,16 @@
     );
   }
 
-  function renderPocketsView(finState, finUi, todayIso, Finance, esc) {
-    var pockets = Finance.getPocketsOverview(finState, todayIso);
+  function renderPocketsView(finState, finUi, todayIso, pendingHtml, Finance, esc) {
+    var mainId = finState.pockets.mainId;
+    var pockets = Finance.getPocketsOverview(finState, todayIso).sort(function (a, b) { return (b.id === mainId) - (a.id === mainId); });
     var open = (finUi.openPockets && typeof finUi.openPockets === 'object') ? finUi.openPockets : {};
     var addBtn = '<button type="button" data-testid="btn-fin-pocket-new" data-action="fin-pocket-new" class="ds-btn ds-btn-accent">Añadir pocket</button>';
     if (pockets.length === 0) {
       return (
         '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 space-y-3" aria-label="Pockets">' +
-          '<h3 class="ds-h2 m-0">Crea tu primer pocket</h3>' +
-          '<p class="text-sm ds-ink2 m-0">Indica cuánto hay en cada uno y ve anotando aportaciones y gastos.</p>' + addBtn +
+          '<h3 class="ds-h2 m-0">Empieza por tu dinero del día a día</h3>' +
+          '<p class="text-sm ds-ink2 m-0">Todo tu dinero va en pockets. Crea primero el del gasto corriente con lo que tienes hoy y después los demás: ahorro, viajes…</p>' + addBtn +
         '</section>'
       );
     }
@@ -31807,8 +31837,8 @@
               ? '<p data-testid="fin-pocket-goal" class="flex flex-wrap justify-between gap-2 text-xs ds-ink2 m-0"><span>Meta: ' + esc(Finance.formatCents(pk.goalCents)) + '</span><span>' + (goalLeft > 0 ? 'Faltan ' + esc(Finance.formatCents(goalLeft)) : 'Conseguida') + '</span></p>'
               : '') +
             '<div class="grid gap-2" style="grid-template-columns:1fr 1fr auto">' +
-              '<button type="button" data-testid="btn-fin-pocket-add-in" data-action="fin-pocket-move" data-pocket-id="' + pid + '" class="ds-btn" style="padding:0 6px">+ Aportación</button>' +
-              '<button type="button" data-testid="btn-fin-pocket-add-out" data-action="fin-new" data-pocket-id="' + pid + '" class="ds-btn" style="padding:0 6px">− Gasto</button>' +
+              '<button type="button" data-testid="btn-fin-pocket-add-out" data-action="fin-new" data-pocket-id="' + pid + '" class="ds-btn" style="padding:0 6px">Gasto</button>' +
+              '<button type="button" data-testid="btn-fin-pocket-move" data-action="fin-open-pocket-transfer" data-pocket-id="' + pid + '"' + (pockets.length > 1 ? '' : ' disabled') + ' class="ds-btn" style="padding:0 6px' + (pockets.length > 1 ? '' : ';opacity:.5') + '">Mover dinero</button>' +
               '<button type="button" data-testid="btn-fin-pocket-edit" data-action="fin-pocket-edit" data-pocket-id="' + pid + '" aria-label="Editar pocket ' + esc(pk.label) + '" title="Editar" class="ds-btn ds-btn-icon">' + finIcon('edit') + '</button>' +
             '</div>' +
             renderPocketHistory(pk, Finance, esc) +
@@ -31821,6 +31851,7 @@
             renderPocketIcon(pk, 'w-11 h-11', esc) +
             '<span class="min-w-0 flex-1">' +
               '<span class="block text-sm font-bold ds-ink break-words">' + esc(pk.label) + '</span>' +
+              (pk.id === mainId ? '<span data-testid="fin-pocket-main" class="block ds-meta">Gasto corriente</span>' : '') +
               (pendingText ? '<span data-testid="fin-pocket-pending" class="block ds-meta">' + esc(pendingText) + '</span>' : '') +
               (pk.goalCents ? '<span class="block ds-meter mt-1.5" style="background-color:var(--ds-rule)"><span style="width:' + round2(pct) + '%;background-color:' + getSeriesColor(pk.colorSlot) + '"></span></span>' : '') +
             '</span>' +
@@ -31830,9 +31861,20 @@
         '</li>'
       );
     }).join('');
+    var mainPrompt = mainId ? '' : (
+      '<section data-testid="fin-main-prompt" class="ds-next p-4 space-y-3" aria-label="Pocket del gasto corriente">' +
+        '<div><h3 class="ds-h2 m-0">¿De qué pocket sale tu gasto corriente?</h3>' +
+        '<p class="text-sm ds-ink2 m-0 mt-1">Ahí irán la compra y el día a día, y lo que no repartas de la nómina. Elige uno o créalo con lo que tienes hoy en la cuenta para eso.</p></div>' +
+        '<div class="flex flex-wrap gap-2">' +
+          '<button type="button" data-testid="btn-fin-main-new" data-action="fin-pocket-new" data-main="1" class="ds-btn ds-btn-accent">Crear Día a día</button>' +
+          pockets.map(function (p) { return '<button type="button" data-testid="btn-fin-main-set" data-action="fin-set-main" data-pocket-id="' + esc(p.id) + '" class="ds-btn">' + esc(p.label) + '</button>'; }).join('') +
+        '</div>' +
+      '</section>'
+    );
     return (
+      mainPrompt + pendingHtml +
       '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5" aria-label="Pockets">' +
-        '<p class="ds-label m-0">Total en pockets</p>' +
+        '<p class="ds-label m-0">Tienes en total</p>' +
         '<p data-testid="fin-pockets-total" class="ds-num text-3xl font-bold ds-ink m-0 mt-1">' + esc(Finance.formatCents(total)) + '</p>' +
         '<ul class="list-none m-0 p-0 mt-2 ds-rule-t">' + items + '</ul>' +
         '<div class="flex flex-wrap gap-2 mt-3">' + addBtn +
@@ -31842,8 +31884,9 @@
     );
   }
 
-  function renderTransactionsView(txList, allCategories, catMap, finState, finUi, Finance, esc) {
-    var filterType = (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : 'all';
+  function renderTransactionsView(items, allCategories, catMap, finState, finUi, Finance, esc) {
+    var filterType = ['gasto', 'ingreso', 'traspaso'].indexOf(finUi.filterType) !== -1 ? finUi.filterType : 'all';
+    var hasUnassigned = finState.transactions.some(function (tx) { return !Finance.getAllocation(tx).length; });
     var filterCategory = finUi.filterCategory || 'all';
     var filterPocket = finUi.filterPocket || 'all';
     var search = typeof finUi.search === 'string' ? finUi.search : '';
@@ -31858,10 +31901,10 @@
     if (finUi.showFilters) {
       filters = (
         '<div data-testid="fin-filters" class="grid grid-cols-1 sm:grid-cols-3 gap-2">' +
-          '<select data-testid="fin-filter-type" data-action="fin-filter-type" aria-label="Filtrar por tipo" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todos los tipos', filterType) + opt('gasto', 'Solo gastos', filterType) + opt('ingreso', 'Solo ingresos', filterType) + '</select>' +
+          '<select data-testid="fin-filter-type" data-action="fin-filter-type" aria-label="Filtrar por tipo" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todos los tipos', filterType) + opt('gasto', 'Solo gastos', filterType) + opt('ingreso', 'Solo ingresos', filterType) + opt('traspaso', 'Entre pockets', filterType) + '</select>' +
           '<select data-testid="fin-filter-category" data-action="fin-filter-category" aria-label="Filtrar por categoría" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todas las categorías', filterCategory) +
             allCategories.filter(function (c) { return filterType === 'all' || c.type === filterType; }).map(function (c) { return opt(c.id, c.label, filterCategory); }).join('') + '</select>' +
-          '<select id="fin-filter-pocket" data-testid="fin-filter-pocket" data-action="fin-filter-pocket" aria-label="Filtrar por pocket" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Con y sin pocket', filterPocket) + opt('none', 'Sin pocket', filterPocket) +
+          '<select id="fin-filter-pocket" data-testid="fin-filter-pocket" data-action="fin-filter-pocket" aria-label="Filtrar por pocket" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todos los pockets', filterPocket) + (hasUnassigned ? opt('none', 'Sin pocket', filterPocket) : '') +
             finState.pockets.list.map(function (p) { return opt(p.id, p.label, filterPocket); }).join('') + '</select>' +
         '</div>'
       );
@@ -31869,34 +31912,42 @@
 
     var body = '';
     var hasFilters = active > 0 || Boolean(search.trim());
-    if (txList.length === 0) {
+    if (items.length === 0) {
       body = '<p data-testid="fin-empty-state" class="text-sm ds-ink2 m-0 py-4">' + (hasFilters ? 'Ningún movimiento coincide.' : 'Aún no hay movimientos en este mes.') + '</p>';
     } else {
       var lastDate = '';
-      txList.forEach(function (tx) {
-        if (tx.date !== lastDate) {
-          if (lastDate) body += '</ul>';
-          body += '<p data-testid="fin-day-group" class="text-xs font-semibold ds-ink3 m-0 pt-3 pb-1 ds-rule-b">' + esc(upperFirst(formatLongDateES(tx.date)).replace(/ de \d{4}$/, '')) + '</p><ul class="list-none m-0 p-0">';
-          lastDate = tx.date;
-        }
-        var cat = catMap[tx.categoryId];
-        var catLabel = cat ? cat.label : tx.categoryId;
-        var pk = tx.pocketId ? pocketMap[tx.pocketId] : null;
-        var sub = [];
-        if (tx.note) sub.push(catLabel);
-        if (pk) sub.push('Pocket ' + pk.label);
-        if (tx.recurring) sub.push('Cada mes');
-        if (tx.oneOff) sub.push('Puntual');
-        var title = tx.note || catLabel;
-        body += (
-          '<li data-flip-key="fin-' + esc(tx.id) + '" class="ds-rule-b last:border-b-0">' +
-            '<button type="button" data-testid="fin-tx-row" data-action="fin-edit" data-tx-id="' + esc(tx.id) + '" title="Editar" class="w-full min-h-[52px] py-1.5 flex items-center gap-3 text-left bg-transparent border-0 px-0 cursor-pointer">' +
-              '<span class="w-8 h-8 rounded-[8px] shrink-0 flex items-center justify-center text-sm font-bold text-white" style="background-color:' + getSeriesColor(cat ? cat.colorSlot : null) + '" aria-hidden="true">' + esc((Array.from(catLabel)[0] || '').toUpperCase()) + '</span>' +
-              '<span class="min-w-0 flex-1"><span class="block text-sm font-semibold ds-ink break-words">' + esc(title) + '</span>' + (sub.length ? '<span class="block text-xs ds-ink3">' + esc(sub.join(' · ')) + '</span>' : '') + '</span>' +
-              '<span class="ds-num text-sm font-bold whitespace-nowrap ' + (tx.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink') + '">' + esc((tx.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tx.amountCents)) + '</span>' +
+      var row = function (it, attrs, color, icon, title, sub, amountCls, amount) {
+        return (
+          '<li data-flip-key="fin-' + esc(it.id) + '" class="ds-rule-b last:border-b-0">' +
+            '<button type="button" data-testid="fin-tx-row" ' + attrs + ' title="Editar" class="w-full min-h-[52px] py-1.5 flex items-center gap-3 text-left bg-transparent border-0 px-0 cursor-pointer">' +
+              '<span class="w-8 h-8 rounded-[8px] shrink-0 flex items-center justify-center text-sm font-bold text-white" style="background-color:' + color + '" aria-hidden="true">' + esc(icon) + '</span>' +
+              '<span class="min-w-0 flex-1"><span class="block text-sm font-semibold ds-ink break-words">' + esc(title) + '</span>' + (sub ? '<span class="block text-xs ds-ink3">' + esc(sub) + '</span>' : '') + '</span>' +
+              '<span class="ds-num text-sm font-bold whitespace-nowrap ' + amountCls + '">' + esc(amount) + '</span>' +
             '</button>' +
           '</li>'
         );
+      };
+      items.forEach(function (it) {
+        if (it.date !== lastDate) {
+          if (lastDate) body += '</ul>';
+          body += '<p data-testid="fin-day-group" class="text-xs font-semibold ds-ink3 m-0 pt-3 pb-1 ds-rule-b">' + esc(upperFirst(formatLongDateES(it.date)).replace(/ de \d{4}$/, '')) + '</p><ul class="list-none m-0 p-0">';
+          lastDate = it.date;
+        }
+        if (it.source !== 'tx') {
+          var isMove = it.source === 'move';
+          body += row(it, 'data-action="fin-pocket-entry-edit" data-entry-source="' + it.source + '" data-entry-id="' + esc(it.id) + '"', 'var(--ds-cat-other)', '⇄', it.note || it.detail, it.note ? it.detail : '', 'ds-ink3', isMove ? signedCents(it.amountCents, Finance) : Finance.formatCents(it.amountCents));
+          return;
+        }
+        var tx = it.tx;
+        var cat = catMap[tx.categoryId];
+        var catLabel = cat ? cat.label : tx.categoryId;
+        var parts = Finance.getAllocation(tx);
+        var sub = [];
+        if (tx.note) sub.push(catLabel);
+        sub.push(parts.length > 1 ? 'Repartido en ' + parts.length + ' pockets' : (parts.length ? pocketMap[parts[0].pocketId].label : 'Sin pocket'));
+        if (tx.recurring) sub.push('Cada mes');
+        if (tx.oneOff) sub.push('Puntual');
+        body += row(it, 'data-action="fin-edit" data-tx-id="' + esc(tx.id) + '"', getSeriesColor(cat ? cat.colorSlot : null), (Array.from(catLabel)[0] || '').toUpperCase(), tx.note || catLabel, sub.join(' · '), tx.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink', (tx.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tx.amountCents));
       });
       body += '</ul>';
     }
@@ -31908,7 +31959,7 @@
           '<button type="button" data-testid="btn-fin-filters" data-action="fin-toggle-filters" aria-expanded="' + Boolean(finUi.showFilters) + '" class="ds-btn">Filtrar' + (active ? ' (' + active + ')' : '') + '</button>' +
         '</div>' +
         filters +
-        (hasFilters ? '<div class="flex items-center justify-between gap-2"><span class="text-xs ds-ink2">' + txList.length + (txList.length === 1 ? ' resultado' : ' resultados') + '</span><button type="button" data-action="fin-clear-filters" class="ds-btn">Quitar filtros</button></div>' : '') +
+        (hasFilters ? '<div class="flex items-center justify-between gap-2"><span class="text-xs ds-ink2">' + items.length + (items.length === 1 ? ' resultado' : ' resultados') + '</span><button type="button" data-action="fin-clear-filters" class="ds-btn">Quitar filtros</button></div>' : '') +
         body +
       '</section>'
     );
@@ -31933,11 +31984,19 @@
     var catMap = {};
     allCategories.forEach(function (c) { catMap[c.id] = c; });
 
+    var pocketMap = {};
+    finState.pockets.list.forEach(function (p) { pocketMap[p.id] = p; });
+    // Los pockets muestran hoy: sus recurrentes pendientes son siempre los del mes en curso.
+    var pendingFor = function (month) {
+      if (!finState.pockets.list.length) return '';
+      return renderPendingRecurring(Finance.getMonthSummary(finState, month, todayIso).pendingRecurring, month, todayIso, catMap, pocketMap, Finance, esc);
+    };
+
     var body;
     if (view === 'pockets') {
-      body = renderPocketsView(finState, finUi, todayIso, Finance, esc);
+      body = renderPocketsView(finState, finUi, todayIso, pendingFor(todayIso.slice(0, 7)), Finance, esc);
     } else if (view === 'movimientos') {
-      body = renderTransactionsView(Finance.listTransactions(finState, {
+      body = (viewMonth === todayIso.slice(0, 7) ? '' : pendingFor(viewMonth)) + renderTransactionsView(Finance.listMovements(finState, {
         month: viewMonth,
         type: finUi.filterType,
         categoryId: finUi.filterCategory,
@@ -31946,11 +32005,9 @@
       }), allCategories, catMap, finState, finUi, Finance, esc);
     } else {
       var summary = Finance.getMonthSummary(finState, viewMonth, todayIso);
-      var pocketMap = {};
-      finState.pockets.list.forEach(function (p) { pocketMap[p.id] = p; });
       body = '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">' +
-        '<div class="space-y-4 min-w-0">' + renderFreeCard(summary, viewMonth, todayIso, Finance, esc) + renderPendingRecurring(summary.pendingRecurring, viewMonth, todayIso, catMap, Finance, esc) + '</div>' +
-        '<div class="space-y-4 min-w-0">' + renderCategoriesCard(summary, pocketMap, Finance, esc) + renderTrendCard(Finance.getMonthlyTrend(finState, viewMonth, 12), Finance, esc) + '</div>' +
+        '<div class="space-y-4 min-w-0">' + renderMonthCard(summary, viewMonth, todayIso, Finance, esc) + renderTrendCard(Finance.getMonthlyTrend(finState, viewMonth, 12), Finance, esc) + '</div>' +
+        '<div class="min-w-0">' + renderCategoriesCard(summary, pocketMap, Finance, esc) + '</div>' +
       '</div>';
     }
 
@@ -31958,7 +32015,7 @@
       '<div data-testid="fin-root" class="space-y-4 pb-20" aria-label="Finanzas personales">' +
         renderFinHeader(view, viewMonth, viewMonth === todayIso.slice(0, 7), esc) +
         body +
-        '<button type="button" data-testid="btn-fin-new" data-action="fin-new" class="ds-btn ds-btn-accent fin-fab">+ Apuntar</button>' +
+        (view === 'resumen' || !finState.pockets.list.length ? '' : '<button type="button" data-testid="btn-fin-new" data-action="fin-new" class="ds-btn ds-btn-accent fin-fab">+ Apuntar</button>') +
       '</div>'
     );
   }
@@ -31976,6 +32033,80 @@
     return cats.map(function (c, i) { return { c: c, i: i, n: uses[c.id] || 0 }; })
       .sort(function (a, b) { return b.n - a.n || a.i - b.i; })
       .map(function (x) { return x.c; });
+  }
+
+  // ---- Reparto de un ingreso ----
+  // El pocket del gasto corriente (o el primero) recibe siempre lo que no se reparte.
+  function restPocket(finState) {
+    return orderedPockets(finState)[0] || null;
+  }
+
+  function computeSplit(m, finState, Finance) {
+    var rest = restPocket(finState);
+    var total = Finance.parseAmountToCents(m.amount) || 0;
+    var parts = [];
+    var used = 0;
+    var bad = '';
+    orderedPockets(finState).forEach(function (p) {
+      if (p === rest) return;
+      var cents = parseSignedEurosToCents((m.split || {})[p.id], Finance);
+      if (cents === null || cents < 0) { bad = bad || p.label; return; }
+      if (cents > 0) { parts.push({ pocketId: p.id, amountCents: cents }); used += cents; }
+    });
+    if (rest && total > used) parts.unshift({ pocketId: rest.id, amountCents: total - used });
+    return { parts: parts, restCents: total - used, bad: bad };
+  }
+
+  function splitToTexts(parts, finState) {
+    var rest = restPocket(finState);
+    var out = {};
+    parts.forEach(function (p) {
+      if (!rest || p.pocketId !== rest.id) out[p.pocketId] = formatCentsInput(p.amountCents);
+    });
+    return out;
+  }
+
+  // Propone el reparto del último ingreso de la misma categoría si aún no se ha tocado nada.
+  function proposeSplit(m, finState, Finance) {
+    if (m.type !== 'ingreso' || m.txId || m.splitTouched) return;
+    var last = finState.transactions.filter(function (tx) {
+      return tx.type === 'ingreso' && tx.categoryId === m.categoryId && Finance.getAllocation(tx).length;
+    })[0];
+    m.split = last ? splitToTexts(Finance.getAllocation(last), finState) : {};
+  }
+
+  function restText(cents, Finance) {
+    return cents < 0 ? 'Te pasas ' + Finance.formatCents(-cents) : Finance.formatCents(cents);
+  }
+
+  function renderSplitEditor(m, finState, Finance, esc) {
+    var rest = restPocket(finState);
+    var info = computeSplit(m, finState, Finance);
+    var rows = orderedPockets(finState).map(function (p) {
+      var value = p === rest
+        ? '<span class="text-right"><span id="fin-split-rest" data-testid="fin-split-rest" class="ds-num text-sm font-bold ' + (info.restCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(restText(info.restCents, Finance)) + '</span><span class="block ds-meta">El resto</span></span>'
+        : '<input id="fin-split-' + esc(p.id) + '" type="text" inputmode="decimal" autocomplete="off" data-testid="fin-split-input" data-action="fin-field" data-field="split" data-pocket-id="' + esc(p.id) + '" value="' + esc((m.split || {})[p.id] || '') + '" placeholder="0,00" aria-label="Importe para ' + esc(p.label) + '" class="' + FIN_INPUT_CLS + ' ds-num font-bold text-right" style="width:120px" />';
+      return '<li class="flex items-center gap-3 min-h-[52px] py-1 ds-rule-b last:border-b-0">' + renderPocketIcon(p, 'w-8 h-8', esc) + '<span class="flex-1 min-w-0 text-sm font-semibold ds-ink break-words">' + esc(p.label) + '</span>' + value + '</li>';
+    }).join('');
+    return '<div data-testid="fin-split-editor"><p class="ds-label m-0">Reparto en pockets</p><ul class="list-none m-0 p-0">' + rows + '</ul></div>';
+  }
+
+  function renderUnassigned() {
+    return (
+      '<div data-testid="fin-unassigned" class="ds-band2 p-3 space-y-2">' +
+        '<p class="text-sm ds-ink2 m-0">Este movimiento no está en ningún pocket y no afecta a tus saldos. Si lo asignas, el saldo del pocket cambiará.</p>' +
+        '<button type="button" data-testid="btn-fin-assign" data-action="fin-assign-pocket" class="ds-btn">Asignar a un pocket</button>' +
+      '</div>'
+    );
+  }
+
+  function renderRecurringCheck(m) {
+    return (
+      '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
+        '<input type="checkbox" data-testid="fin-recurring-checkbox" data-action="fin-field" data-field="recurring" class="w-4 h-4 rounded-[2px]"' + (m.recurring ? ' checked' : '') + ' />' +
+        '<span class="text-sm font-medium ds-ink2">Repetir cada mes</span>' +
+      '</label>'
+    );
   }
 
   function renderQuickBody(m, finState, Finance, esc) {
@@ -31999,7 +32130,7 @@
         '</div>' +
         '<label for="fin-amount-input" class="flex items-baseline justify-center gap-2">' +
           '<span class="sr-only">Importe en euros</span>' +
-          '<input id="fin-amount-input" type="text" inputmode="none" autocomplete="off" data-testid="fin-amount-input" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="0" class="ds-num font-bold ds-ink text-right bg-transparent border-0 p-0 min-w-0" style="font-size:40px;line-height:1.2;width:58%;outline:none" />' +
+          '<input id="fin-amount-input" type="text" inputmode="' + (type === 'gasto' ? 'none' : 'decimal') + '" autocomplete="off" data-testid="fin-amount-input" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="0" class="ds-num font-bold ds-ink text-right bg-transparent border-0 p-0 min-w-0" style="font-size:40px;line-height:1.2;width:58%;outline:none" />' +
           '<span class="ds-num text-3xl font-bold ds-ink2" style="width:34%">€</span>' +
         '</label>' +
         '<input id="fin-note-input" type="text" maxlength="200" data-testid="fin-note-input" data-action="fin-field" data-field="note" value="' + esc(m.note || '') + '" placeholder="Concepto" aria-label="Concepto" class="' + FIN_INPUT_CLS + ' min-h-[44px]" />' +
@@ -32007,13 +32138,12 @@
           shown.map(function (c) { return chip('categoryId', c.id, c.label, c.id === m.categoryId); }).join('') +
           (shown.length < ranked.length ? '<button type="button" data-testid="fin-chip-more" data-action="fin-quick-all-cats" class="ds-btn" style="padding:0 11px">Más…</button>' : '') +
         '</div>' +
-        (finState.pockets.list.length
-          ? '<div class="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Pocket">' +
-              chip('pocketId', '', 'Sin pocket', !m.pocketId) +
-              finState.pockets.list.map(function (p) { return chip('pocketId', p.id, p.label, p.id === m.pocketId); }).join('') +
-            '</div>'
-          : '') +
-        '<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Teclado">' + keys + '</div>' +
+        (type === 'ingreso'
+          ? renderSplitEditor(m, finState, Finance, esc) + renderRecurringCheck(m)
+          : '<div class="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="De qué pocket sale">' +
+              orderedPockets(finState).map(function (p) { return chip('pocketId', p.id, p.label, p.id === m.pocketId); }).join('') +
+            '</div>' +
+            '<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Teclado">' + keys + '</div>') +
       '</div>'
     );
   }
@@ -32032,25 +32162,21 @@
       catOptions += '<option value="' + esc(cats[i].id) + '"' + (selectedCat === cats[i].id ? ' selected' : '') + '>' + esc(cats[i].label) + '</option>';
     }
 
-    var pocketFieldHtml = '';
-    if (finState && finState.pockets && finState.pockets.list.length > 0) {
-      var pocketList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
-      var selectedPocket = typeof modalState.pocketId === 'string'
-        ? modalState.pocketId
-        : '';
-      var pocketOpts = '<option value=""' + (selectedPocket === '' ? ' selected' : '') + '>Sin pocket</option>';
-      for (var p = 0; p < pocketList.length; p++) {
-        pocketOpts += '<option value="' + esc(pocketList[p].id) + '"' + (selectedPocket === pocketList[p].id ? ' selected' : '') + '>' + esc(pocketList[p].label) + '</option>';
-      }
+    var pocketFieldHtml;
+    if (modalState.unassigned) {
+      pocketFieldHtml = renderUnassigned();
+    } else if (txType === 'ingreso') {
+      pocketFieldHtml = renderSplitEditor(modalState, finState, Finance, esc);
+    } else {
       pocketFieldHtml = (
         '<label for="fin-pocket-select" class="block">' +
-          '<span class="block ds-label mb-1">Pocket</span>' +
+          '<span class="block ds-label mb-1">Sale del pocket</span>' +
           '<select id="fin-pocket-select" data-testid="fin-pocket-select" data-action="fin-field" data-field="pocketId" class="w-full px-3 py-2 text-sm font-semibold ds-ink bg-white border border-slate-300 rounded-[3px]">' +
-            pocketOpts +
+            (modalState.pocketId ? '' : '<option value="" selected>Elige un pocket</option>') +
+            orderedPockets(finState).map(function (p) {
+              return '<option value="' + esc(p.id) + '"' + (modalState.pocketId === p.id ? ' selected' : '') + '>' + esc(p.label) + '</option>';
+            }).join('') +
           '</select>' +
-          (txType === 'ingreso'
-            ? '<p class="ds-meta m-0 mt-1">Elige un pocket solo si el dinero entra directamente en él</p>'
-            : '') +
         '</label>'
       );
     }
@@ -32087,10 +32213,8 @@
           '<input id="fin-note-input" type="text" maxlength="200" data-testid="fin-note-input" data-action="fin-field" data-field="note" value="' + esc(modalState.note || '') + '" placeholder="Ej.: Compra semanal supermercado" class="w-full px-3 py-2 text-sm ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
         '</label>' +
 
-        '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
-          '<input type="checkbox" data-testid="fin-recurring-checkbox" data-action="fin-field" data-field="recurring" class="w-4 h-4 rounded-[2px]"' + (modalState.recurring ? ' checked' : '') + ' />' +
-          '<span class="text-sm font-medium ds-ink2">Repetir cada mes</span>' +
-        '</label>' +
+        // Un movimiento que ya viene de un recurrente no es a su vez una plantilla.
+        (modalState.recurringFrom ? '' : renderRecurringCheck(modalState)) +
         (txType === 'gasto' && !modalState.recurring
           ? '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
               '<input type="checkbox" data-testid="fin-oneoff-checkbox" data-action="fin-field" data-field="oneOff" class="w-4 h-4 shrink-0 rounded-[2px]"' + (modalState.oneOff ? ' checked' : '') + ' />' +
@@ -32132,9 +32256,15 @@
           '<span class="block ds-label mb-1">Meta (€, opcional)</span>' +
           '<input id="fin-pocket-goal" type="text" inputmode="decimal" data-testid="fin-pocket-goal-input" data-action="fin-field" data-field="goal" value="' + esc(m.goal || '') + '" placeholder="Sin meta" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
         '</label>' +
+        (m.isMain
+          ? '<p class="ds-meta m-0">Es tu pocket de gasto corriente.</p>'
+          : '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
+              '<input type="checkbox" data-testid="fin-pocket-main-check" data-action="fin-field" data-field="main" class="w-4 h-4 shrink-0 rounded-[2px]"' + (m.main ? ' checked' : '') + ' />' +
+              '<span class="text-sm font-medium ds-ink2">Usarlo para el gasto corriente<span class="block ds-meta">De él salen los gastos por defecto y a él va el resto de cada ingreso</span></span>' +
+            '</label>') +
         (m.confirmDelete
           ? '<div data-testid="fin-pocket-delete-confirm" class="ds-msg ds-msg-crit">' +
-              '<p class="m-0">¿Eliminar «' + esc(m.originalLabel) + '»? Se borran el pocket y sus aportaciones. Sus gastos siguen en los movimientos del mes, sin pocket.</p>' +
+              '<p class="m-0">¿Eliminar «' + esc(m.originalLabel) + '»? Su saldo dejará de contar en tu total: si aún hay dinero, muévelo antes a otro pocket. Sus movimientos se conservan, sin pocket.</p>' +
               '<div class="flex flex-wrap gap-2 mt-2.5">' +
                 '<button type="button" data-action="fin-pocket-cancel-delete" class="ds-btn">No, conservar</button>' +
                 '<button type="button" data-testid="btn-fin-pocket-delete-confirm" data-action="fin-pocket-delete" class="ds-btn ds-btn-crit">Sí, eliminar</button>' +
@@ -32384,7 +32514,7 @@
       saveLabel = 'Guardar transferencia';
       bodyHtml = renderPocketTransferModalBody(modalState, finState, esc);
     } else {
-      title = modalState.txId ? 'Editar movimiento' : 'Nuevo movimiento';
+      title = modalState.txId ? 'Editar movimiento' : (modalState.recurringFrom ? 'Registrar recurrente' : 'Nuevo movimiento');
       saveAction = 'fin-save-tx';
       saveLabel = modalState.txId ? 'Guardar cambios' : 'Guardar movimiento';
       if (modalState.txId) extraFooterHtml = deleteButton('fin-confirm-delete', ' data-tx-id="' + esc(modalState.txId) + '"');
@@ -32475,7 +32605,7 @@
       fui.view = 'movimientos';
       fui.filterType = 'gasto';
       fui.filterCategory = getAttr(el, 'categoryId', 'data-category-id');
-      fui.filterPocket = 'none'; // el resumen por categoría no incluye los gastos de pockets
+      fui.filterPocket = 'all';
       fui.search = '';
       if (typeof ctx.render === 'function') ctx.render();
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
@@ -32490,7 +32620,8 @@
 
     if (action === 'fin-new') {
       // Desde un pocket se apunta con fecha de hoy; en otra vista, en el mes que se está mirando.
-      var newPocket = getAttr(el, 'pocketId', 'data-pocket-id');
+      if (!finState.pockets.list.length) return handleAction('fin-pocket-new', el, ctx);
+      var newPocket = getAttr(el, 'pocketId', 'data-pocket-id') || finState.pockets.mainId || '';
       fui.modal = {
         open: true,
         kind: 'quick',
@@ -32521,6 +32652,7 @@
         if (key === 'del' || /^\d{1,7}(,\d{0,2})?$/.test(nextAmount)) qm.amount = nextAmount;
       } else if (action === 'fin-quick-set') {
         qm[getAttr(el, 'field', 'data-field') === 'pocketId' ? 'pocketId' : 'categoryId'] = getAttr(el, 'value', 'data-value');
+        proposeSplit(qm, finState, Finance);
       } else if (action === 'fin-quick-all-cats') {
         qm.allCats = true;
       } else {
@@ -32549,11 +32681,52 @@
         amount: formatCentsInput(existingTx.amountCents),
         date: existingTx.date,
         categoryId: existingTx.categoryId,
-        pocketId: existingTx.pocketId || '',
+        pocketId: existingTx.pocketId || finState.pockets.mainId || '',
+        split: existingTx.type === 'ingreso' ? splitToTexts(Finance.getAllocation(existingTx), finState) : {},
+        unassigned: !Finance.getAllocation(existingTx).length,
         note: existingTx.note || '',
         recurring: Boolean(existingTx.recurring),
         recurringFrom: existingTx.recurringFrom,
         oneOff: Boolean(existingTx.oneOff),
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-assign-pocket') {
+      if (!fui.modal || fui.modal.kind !== 'tx') return true;
+      fui.modal.unassigned = false;
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-set-main') {
+      commitFinanceState(ctx, state, Finance.setMainPocket(finState, getAttr(el, 'pocketId', 'data-pocket-id')));
+      if (typeof ctx.showToast === 'function') ctx.showToast('Gasto corriente asignado');
+      return true;
+    }
+
+    if (action === 'fin-review-recurring') {
+      var revMonth = getAttr(el, 'month', 'data-month');
+      var revId = getAttr(el, 'templateId', 'data-template-id');
+      var rev = Finance.getMonthSummary(finState, revMonth, todayIso).pendingRecurring.filter(function (p) { return p.id === revId; })[0];
+      if (!rev) return true;
+      fui.modal = {
+        open: true,
+        kind: 'tx',
+        txId: null,
+        type: rev.type,
+        amount: formatCentsInput(rev.amountCents),
+        date: Finance.recurringDateFor(rev, revMonth),
+        categoryId: rev.categoryId,
+        pocketId: rev.pocketId || '',
+        split: splitToTexts(Finance.getAllocation(rev), finState),
+        splitTouched: true,
+        note: rev.note,
+        recurring: false,
+        recurringFrom: rev.id,
+        oneOff: false,
         error: ''
       };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -32600,6 +32773,7 @@
         fui.modal.categoryId = '';
         fui.modal.allCats = false;
       }
+      proposeSplit(fui.modal, finState, Finance);
       fui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
@@ -32638,6 +32812,17 @@
         return true;
       }
 
+      var alloc = { parts: [], restCents: 0, bad: '' };
+      if (!m.unassigned && m.type === 'ingreso') alloc = computeSplit(m, finState, Finance);
+      var allocError = alloc.bad ? 'El importe para «' + alloc.bad + '» no es válido.'
+        : (alloc.restCents < 0 ? 'Has repartido ' + Finance.formatCents(-alloc.restCents) + ' de más.'
+          : (!m.unassigned && m.type === 'gasto' && !m.pocketId ? 'Elige de qué pocket sale.' : ''));
+      if (allocError) {
+        m.error = allocError;
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+
       var nextAfterTx;
       try {
         nextAfterTx = Finance.upsertTransaction(finState, {
@@ -32646,7 +32831,8 @@
           type: m.type,
           amountCents: amountCents,
           categoryId: m.categoryId,
-          pocketId: m.pocketId ? m.pocketId : null,
+          pocketId: (m.unassigned || m.type === 'ingreso') ? null : m.pocketId,
+          split: alloc.parts,
           note: m.note,
           recurring: Boolean(m.recurring),
           recurringFrom: m.recurringFrom,
@@ -32751,22 +32937,12 @@
     }
 
     if (action === 'fin-apply-all-recurring') {
-      var pendingAll = Finance.getMonthSummary(finState, viewMonth, todayIso).pendingRecurring;
+      var applyMonth = getAttr(el, 'month', 'data-month') || viewMonth;
+      var pendingAll = Finance.getMonthSummary(finState, applyMonth, todayIso).pendingRecurring.filter(function (p) { return Finance.getAllocation(p).length; });
       var nextAll = finState;
-      pendingAll.forEach(function (tpl) { nextAll = Finance.materializeRecurring(nextAll, tpl.id, viewMonth, getNowIso(ctx)); });
+      pendingAll.forEach(function (tpl) { nextAll = Finance.materializeRecurring(nextAll, tpl.id, applyMonth, getNowIso(ctx)); });
       commitFinanceState(ctx, state, nextAll);
       if (typeof ctx.showToast === 'function') ctx.showToast(pendingAll.length === 1 ? 'Recurrente registrado' : pendingAll.length + ' recurrentes registrados');
-      return true;
-    }
-
-    if (action === 'fin-apply-recurring') {
-      var tplId = getAttr(el, 'templateId', 'data-template-id');
-      var prevCount = finState.transactions.length;
-      var nextAfterRec = Finance.materializeRecurring(finState, tplId, viewMonth, getNowIso(ctx));
-      if (nextAfterRec.transactions.length > prevCount) {
-        commitFinanceState(ctx, state, nextAfterRec);
-        if (typeof ctx.showToast === 'function') ctx.showToast('Movimiento recurrente registrado');
-      }
       return true;
     }
 
@@ -32801,11 +32977,14 @@
         edPocket = finState.pockets.list.filter(function (p) { return p.id === edId; })[0] || null;
         if (!edPocket) return true;
       }
+      var isFirst = !edPocket && !finState.pockets.mainId && (getAttr(el, 'main', 'data-main') === '1' || !finState.pockets.list.length);
       fui.modal = {
         open: true,
         kind: 'pocket',
         pocketId: edPocket ? edPocket.id : '',
-        label: edPocket ? edPocket.label : '',
+        label: edPocket ? edPocket.label : (isFirst ? 'Día a día' : ''),
+        main: isFirst,
+        isMain: Boolean(edPocket && edPocket.id === finState.pockets.mainId),
         originalLabel: edPocket ? edPocket.label : '',
         amount: edPocket ? formatSignedCentsInput(edPocket.initialCents) : '',
         icon: edPocket ? edPocket.icon : null,
@@ -32824,21 +33003,6 @@
       if (!fui.modal || fui.modal.kind !== 'pocket') return true;
       if (action === 'fin-pocket-icon-clear') fui.modal.icon = null;
       else fui.modal.confirmDelete = action === 'fin-pocket-ask-delete';
-      if (typeof ctx.renderModals === 'function') ctx.renderModals();
-      return true;
-    }
-
-    if (action === 'fin-pocket-move') {
-      fui.modal = {
-        open: true,
-        kind: 'pocket-move',
-        pocketId: getAttr(el, 'pocketId', 'data-pocket-id'),
-        moveId: '',
-        amount: '',
-        date: todayIso,
-        note: '',
-        error: ''
-      };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
     }
@@ -32882,16 +33046,15 @@
           if (initCents === null) throw new Error('Introduce una cantidad válida (p. ej. 150 o 42,50).');
           var goalCents = String(pm.goal || '').trim() ? Finance.parseAmountToCents(pm.goal) : null;
           if (goalCents === null && String(pm.goal || '').trim()) throw new Error('La meta no es válida. Déjala vacía si no quieres ponerla.');
-          nextPk = Finance.savePocket(finState, { id: pm.pocketId, label: pm.label, initialCents: initCents, icon: pm.icon, goalCents: goalCents });
+          nextPk = Finance.savePocket(finState, { id: pm.pocketId, label: pm.label, initialCents: initCents, icon: pm.icon, goalCents: goalCents, main: Boolean(pm.main) });
           pkToast = pm.pocketId ? 'Pocket guardado' : 'Pocket creado';
         } else {
           nextPk = Finance.savePocketContribution(finState, {
             id: pm.moveId,
-            pocketId: pm.pocketId,
             amountCents: Finance.parseAmountToCents(pm.amount),
             note: pm.note,
             date: pm.date
-          }, getNowIso(ctx));
+          });
           pkToast = 'Aportación guardada';
         }
       } catch (err) {
@@ -32915,14 +33078,15 @@
     }
 
     if (action === 'fin-open-pocket-transfer') {
-      var trList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
+      var trList = orderedPockets(finState);
+      var trTo = getAttr(el, 'pocketId', 'data-pocket-id');
       if (trList.length < 2) return true;
       var trDefaultDate = todayIso;
       fui.modal = {
         open: true,
         kind: 'pocket-transfer',
         fromPocketId: trList[0].id,
-        toPocketId: trList[1].id,
+        toPocketId: trTo && trTo !== trList[0].id ? trTo : trList[1].id,
         amount: '',
         date: trDefaultDate,
         note: '',
@@ -32993,7 +33157,12 @@
     }
 
     var field = getAttr(el, 'field', 'data-field');
-    if (field === 'recurring' || field === 'oneOff') {
+    if (field === 'split') {
+      if (!fui.modal.split) fui.modal.split = {};
+      fui.modal.split[getAttr(el, 'pocketId', 'data-pocket-id')] = String(el.value || '');
+      fui.modal.splitTouched = true;
+      fui.modal.error = '';
+    } else if (field === 'recurring' || field === 'oneOff' || field === 'main') {
       fui.modal[field] = Boolean(el.checked);
       fui.modal.error = '';
     } else if (
@@ -33004,6 +33173,15 @@
     ) {
       fui.modal[field] = typeof el.value === 'string' ? el.value : (el.value != null ? String(el.value) : '');
       fui.modal.error = '';
+    }
+    // El resto se recalcula al escribir, sin repintar el formulario.
+    var restEl = (field === 'split' || field === 'amount') && typeof document !== 'undefined' ? document.getElementById('fin-split-rest') : null;
+    if (restEl) {
+      var FinanceMod = resolveFinanceModule(ctx);
+      var restCents = computeSplit(fui.modal, FinanceMod.sanitizeFinanceState(ctx.getState().finance), FinanceMod).restCents;
+      restEl.textContent = restText(restCents, FinanceMod);
+      restEl.classList.toggle('ds-crit-text', restCents < 0);
+      restEl.classList.toggle('ds-ink', restCents >= 0);
     }
     return true;
   }
@@ -33056,7 +33234,7 @@
     if (action === 'fin-filter-type') {
       var fui = ensureFinUi(ctx);
       var val = typeof el.value === 'string' ? el.value : 'all';
-      fui.filterType = (val === 'gasto' || val === 'ingreso') ? val : 'all';
+      fui.filterType = (val === 'gasto' || val === 'ingreso' || val === 'traspaso') ? val : 'all';
       fui.filterCategory = 'all';
       if (typeof ctx.render === 'function') ctx.render();
       return true;
