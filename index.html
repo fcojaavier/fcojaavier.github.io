@@ -234,6 +234,8 @@
     }
     .ds-btn:hover { background-color: var(--ds-band2); }
     .ds-btn-icon { width: 44px; padding: 0; flex: none; }
+    .fin-fab { position: fixed; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); z-index: 30; min-height: 48px; padding: 0 20px; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+    @media (min-width: 768px) { .fin-fab { bottom: 24px; right: 32px; } }
     .ds-btn-accent { background-color: var(--ds-accent); border-color: var(--ds-accent); color: var(--ds-on-accent); }
     .ds-btn-accent:hover { background-color: var(--ds-accent-strong); border-color: var(--ds-accent-strong); }
     .ds-btn-crit:hover { color: var(--ds-crit); border-color: var(--ds-crit); background-color: var(--ds-crit-soft); }
@@ -609,7 +611,6 @@
     .ds-kpi-value span { font-size: 12px; font-weight: 600; color: var(--ds-ink3); letter-spacing: 0; }
     .ds-kpi-sub { font-family: var(--ds-mono); font-size: 11px; line-height: 1.35; color: var(--ds-ink3); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @media (max-width: 479px) {
-      [data-testid^="fin-kpi-"] .ds-num-m { font-size: 22px; }
       .ds-kpi-sub { white-space: normal; }
       .ds-kpi { padding: 10px 8px; }
       .ds-kpi-value { font-size: 18px; }
@@ -20647,6 +20648,7 @@
           note: note,
           recurring: recurring,
           recurringFrom: recurringFrom,
+          oneOff: type === 'gasto' && !recurring && Boolean(rt.oneOff),
           createdAt: createdAt,
           updatedAt: updatedAt
         });
@@ -20866,6 +20868,7 @@
       note: note,
       recurring: recurring,
       recurringFrom: recurringFrom,
+      oneOff: Boolean(input.oneOff),
       createdAt: createdAt,
       updatedAt: ts
     };
@@ -20964,6 +20967,7 @@
         colorSlot: (Number.isInteger(slot) && slot >= 1 && slot <= 8) ? slot : ((list.length % 8) + 1),
         initialCents: isValidSignedCents(p.initialCents) ? p.initialCents : 0,
         icon: sanitizePocketIcon(p.icon),
+        goalCents: isValidAmountCents(p.goalCents) ? p.goalCents : null,
         countFrom: isValidIsoDate(p.countFrom) ? p.countFrom.trim() : null
       });
     }
@@ -21103,7 +21107,7 @@
     if (base.pockets.list.some(function (p) { return (!existing || p.id !== existing.id) && normalizeText(p.label) === norm; })) {
       throw new Error('Ya existe un pocket con ese nombre.');
     }
-    const fields = { label: label, initialCents: data.initialCents, icon: data.icon || null };
+    const fields = { label: label, initialCents: data.initialCents, icon: data.icon || null, goalCents: isValidAmountCents(data.goalCents) ? data.goalCents : null };
 
     if (existing) {
       return withPockets(base, {
@@ -21152,37 +21156,31 @@
     }, transactions);
   }
 
-  // kind: 'aportacion' | 'gasto'
-  function addPocketMovement(fs, input, nowIso) {
+  // Crea (sin id) o edita (con id) una aportación. Los gastos son transacciones: upsertTransaction.
+  function savePocketContribution(fs, input, nowIso) {
     const base = sanitizeFinanceState(fs);
     const data = isPlainObject(input) ? input : {};
-    const pocket = requirePocket(base, data.pocketId);
+    const existing = data.id ? base.pockets.moves.filter(function (m) { return m.id === data.id; })[0] : null;
+    if (data.id && !existing) throw new Error('Esa aportación ya no existe.');
+    const pocket = requirePocket(base, existing ? existing.pocketId : data.pocketId);
     const note = typeof data.note === 'string' ? data.note.trim().slice(0, MAX_NOTE_LEN) : '';
     if (!note) throw new Error('Escribe un concepto.');
     if (!isValidAmountCents(data.amountCents)) throw new Error('Introduce una cantidad válida mayor que cero (p. ej. 42,50).');
-    if (!isValidIsoDate(data.date)) throw new Error('La fecha del movimiento no es válida.');
-
-    if (data.kind === 'gasto') {
-      return upsertTransaction(base, {
-        date: data.date,
-        type: 'gasto',
-        amountCents: data.amountCents,
-        categoryId: fallbackCategoryId('gasto'),
-        pocketId: pocket.id,
-        note: note,
-        recurring: false
-      }, nowIso);
-    }
-    if (base.pockets.moves.length >= MAX_POCKET_MOVES) throw new Error('Has alcanzado el máximo de aportaciones.');
+    if (!isValidIsoDate(data.date)) throw new Error('La fecha no es válida.');
+    if (!existing && base.pockets.moves.length >= MAX_POCKET_MOVES) throw new Error('Has alcanzado el máximo de aportaciones.');
+    const record = {
+      id: existing ? existing.id : makePocketRecordId('pm-'),
+      pocketId: pocket.id,
+      date: data.date,
+      // Una salida heredada (traspaso a un pocket eliminado) conserva su signo al editarla.
+      amountCents: existing && existing.amountCents < 0 ? -data.amountCents : data.amountCents,
+      note: note,
+      createdAt: existing ? existing.createdAt : nowIso
+    };
     return withPockets(base, {
-      moves: base.pockets.moves.concat([{
-        id: makePocketRecordId('pm-'),
-        pocketId: pocket.id,
-        date: data.date,
-        amountCents: data.amountCents,
-        note: note,
-        createdAt: nowIso
-      }])
+      moves: existing
+        ? base.pockets.moves.map(function (m) { return m.id === existing.id ? record : m; })
+        : base.pockets.moves.concat([record])
     });
   }
 
@@ -21193,26 +21191,29 @@
     return withPockets(base, { moves: base.pockets.moves.filter(function (m) { return m.id !== id; }) });
   }
 
-  // Vista de cada pocket: saldo actual e historial (más reciente primero).
-  function getPocketsOverview(fs) {
+  // Vista de cada pocket: saldo a día de hoy, importe previsto (fecha futura) e historial.
+  function getPocketsOverview(fs, todayIso) {
     const base = sanitizeFinanceState(fs);
+    const today = isValidIsoDate(todayIso) ? todayIso.trim() : toLocalIsoDate(new Date());
     const map = Object.create(null);
     const views = base.pockets.list.map(function (p) {
-      const v = Object.assign({}, p, { balanceCents: p.initialCents, entries: [] });
+      const v = Object.assign({}, p, { balanceCents: p.initialCents, pendingCents: 0, entries: [] });
       map[p.id] = v;
       return v;
     });
-    function push(pid, source, rec, cents, concept) {
+    function push(pid, source, rec, cents, concept, category) {
       const v = map[pid];
       if (!v || (v.countFrom && rec.date < v.countFrom)) return;
-      v.balanceCents += cents;
-      v.entries.push({ source: source, id: rec.id, date: rec.date, createdAt: rec.createdAt, amountCents: cents, concept: concept });
+      const pending = rec.date > today;
+      if (pending) v.pendingCents += cents;
+      else v.balanceCents += cents;
+      v.entries.push({ source: source, pending: pending, category: category || '', id: rec.id, date: rec.date, createdAt: rec.createdAt, amountCents: cents, concept: concept });
     }
     const catMap = buildCategoryMap(base.customCategories);
     base.transactions.forEach(function (tx) {
       if (!tx.pocketId) return;
       const cat = catMap[tx.categoryId];
-      push(tx.pocketId, 'tx', tx, tx.type === 'gasto' ? -tx.amountCents : tx.amountCents, tx.note || (cat ? cat.label : 'Movimiento'));
+      push(tx.pocketId, 'tx', tx, tx.type === 'gasto' ? -tx.amountCents : tx.amountCents, tx.note || (cat ? cat.label : 'Movimiento'), tx.note && cat ? cat.label : '');
     });
     base.pockets.moves.forEach(function (m) {
       push(m.pocketId, 'move', m, m.amountCents, m.note || 'Aportación');
@@ -21542,7 +21543,10 @@
     const monthTxs = [];
     let income = 0;
     let expense = 0;
-    let variableExpense = 0;
+    let variableExpense = 0; // cotidiano hasta hoy: sin recurrentes, puntuales ni pockets
+    let pocketExpense = 0;
+    let pocketIncome = 0;
+    const spendByPocket = Object.create(null);
     let recurringInMonthExpense = 0;
     let recurringInMonthIncome = 0;
     const spendByCat = Object.create(null);
@@ -21553,6 +21557,7 @@
       monthTxs.push(tx);
       if (tx.type === 'ingreso') {
         income += tx.amountCents;
+        if (tx.pocketId) pocketIncome += tx.amountCents;
         if (tx.recurring || tx.recurringFrom) {
           recurringInMonthIncome += tx.amountCents;
         }
@@ -21560,10 +21565,15 @@
         expense += tx.amountCents;
         if (tx.recurring || tx.recurringFrom) {
           recurringInMonthExpense += tx.amountCents;
-        } else {
+        } else if (!tx.pocketId && !tx.oneOff && tx.date <= today) {
           variableExpense += tx.amountCents;
         }
-        spendByCat[tx.categoryId] = (spendByCat[tx.categoryId] || 0) + tx.amountCents;
+        if (tx.pocketId) {
+          pocketExpense += tx.amountCents;
+          spendByPocket[tx.pocketId] = (spendByPocket[tx.pocketId] || 0) + tx.amountCents;
+        } else {
+          spendByCat[tx.categoryId] = (spendByCat[tx.categoryId] || 0) + tx.amountCents;
+        }
       }
     }
 
@@ -21588,7 +21598,7 @@
       const cat = catMap[catId] || DEFAULT_CATEGORY_MAP.otros_gastos;
       const amount = spendByCat[catId] || 0;
       const budget = Object.prototype.hasOwnProperty.call(base.budgets, catId) ? base.budgets[catId] : null;
-      const pct = expense > 0 ? Math.round((amount / expense) * 1000) / 10 : 0;
+      const pct = expense > pocketExpense ? Math.round((amount / (expense - pocketExpense)) * 1000) / 10 : 0;
 
       let budgetPct = null;
       let status = null;
@@ -21623,11 +21633,15 @@
     const pendingRecurring = computePendingRecurring(base, month);
     let pendingRecExpense = 0;
     let pendingRecIncome = 0;
+    let freePendingExpense = 0;
+    let freePendingIncome = 0;
     for (let i = 0; i < pendingRecurring.length; i++) {
       if (pendingRecurring[i].type === 'ingreso') {
         pendingRecIncome += pendingRecurring[i].amountCents;
+        if (!pendingRecurring[i].pocketId) freePendingIncome += pendingRecurring[i].amountCents;
       } else {
         pendingRecExpense += pendingRecurring[i].amountCents;
+        if (!pendingRecurring[i].pocketId) freePendingExpense += pendingRecurring[i].amountCents;
       }
     }
 
@@ -21650,10 +21664,34 @@
       projectedBalance = balance;
     }
 
+    // Libre = ingresos (registrados y previstos) − gasto del mes − recurrentes pendientes − aportado a pockets.
+    // Lo que entra o sale directamente de un pocket no cuenta aquí: ya está en su saldo.
+    let contributionsCents = 0;
+    base.pockets.moves.forEach(function (m) {
+      // «pm-tr-»: traspaso con un pocket ya eliminado, no es dinero nuevo.
+      if (m.date.slice(0, 7) === month && m.id.indexOf('pm-tr-') !== 0) contributionsCents += m.amountCents;
+    });
+    const everydayExpense = expense - pocketExpense;
+    const freeIncome = income - pocketIncome + freePendingIncome;
+    const [fy, fm] = month.split('-').map(Number);
+
     return {
       month: month,
       income: income,
       expense: expense,
+      everydayExpense: everydayExpense,
+      pocketExpense: pocketExpense,
+      byPocket: Object.keys(spendByPocket).map(function (id) {
+        return { pocketId: id, amount: spendByPocket[id] };
+      }).sort(function (a, b) { return b.amount - a.amount; }),
+      free: {
+        incomeCents: freeIncome,
+        pendingIncomeCents: freePendingIncome,
+        pendingExpenseCents: freePendingExpense,
+        contributionsCents: contributionsCents,
+        totalCents: freeIncome - everydayExpense - freePendingExpense - contributionsCents,
+        daysLeft: month === todayMonth ? getDaysInMonth(fy, fm) - Number(today.slice(8, 10)) + 1 : getDaysInMonth(fy, fm)
+      },
       balance: balance,
       savingsRatePct: savingsRatePct,
       byCategory: byCategory,
@@ -21706,6 +21744,11 @@
     });
   }
 
+  function recurringDateFor(template, month) {
+    const parts = month.split('-').map(Number);
+    return month + '-' + pad2(Math.min(getDaysInMonth(parts[0], parts[1]), Number(template.date.slice(8, 10))));
+  }
+
   function materializeRecurring(fs, templateId, monthArg, nowIso) {
     const base = sanitizeFinanceState(fs);
     const tplId = typeof templateId === 'string' ? templateId.trim() : '';
@@ -21723,13 +21766,7 @@
     });
     if (alreadyExists) return base;
 
-    const parts = month.split('-');
-    const year = Number(parts[0]);
-    const monthNum = Number(parts[1]);
-    const maxDay = getDaysInMonth(year, monthNum);
-    const tplDay = Number(template.date.slice(8, 10));
-    const targetDay = Math.max(1, Math.min(maxDay, tplDay));
-    const targetDate = month + '-' + pad2(targetDay);
+    const targetDate = recurringDateFor(template, month);
 
     const ts = (typeof nowIso === 'string' && nowIso.trim()) ? nowIso.trim() : new Date().toISOString();
     const copyId = ('tx-rec-' + tplId + '-' + month).slice(0, MAX_ID_LEN);
@@ -21807,7 +21844,7 @@
     setBudget: setBudget,
     savePocket: savePocket,
     deletePocket: deletePocket,
-    addPocketMovement: addPocketMovement,
+    savePocketContribution: savePocketContribution,
     deletePocketMovement: deletePocketMovement,
     getPocketsOverview: getPocketsOverview,
     upsertPocketTransfer: upsertPocketTransfer,
@@ -21816,6 +21853,7 @@
     getMonthSummary: getMonthSummary,
     getMonthlyTrend: getMonthlyTrend,
     materializeRecurring: materializeRecurring,
+    recurringDateFor: recurringDateFor,
     toCsv: toCsv,
     shiftMonth: shiftMonth,
     isValidIsoDate: isValidIsoDate,
@@ -31283,27 +31321,6 @@
     return '<svg class="' + (cls || 'w-4 h-4 shrink-0') + '" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' + (FIN_ICONS[name] || '') + '</svg>';
   }
 
-  var BUDGET_STATUS_META = Object.freeze({
-    ok: Object.freeze({
-      iconName: 'check',
-      label: 'En presupuesto',
-      statusClass: 'ds-status-ok',
-      meterClass: ''
-    }),
-    warning: Object.freeze({
-      iconName: 'warn',
-      label: 'Cerca del límite',
-      statusClass: 'ds-status-warn',
-      meterClass: ' is-warn'
-    }),
-    over: Object.freeze({
-      iconName: 'over',
-      label: 'Excedido',
-      statusClass: 'ds-status-crit',
-      meterClass: ' is-crit'
-    })
-  });
-
   var WEEKDAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
   var MONTH_NAMES = [
     'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -31437,45 +31454,10 @@
     return isNeg ? -cents : cents;
   }
 
-  function formatAxisEuros(euros) {
-    var n = Math.round(Number(euros) || 0);
-    if (n === 0) return '0 €';
-    if (n >= 1000000) return (n / 1000000).toFixed(1).replace('.', ',') + ' M€';
-    if (n >= 10000) return Math.round(n / 1000) + ' k€';
-    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' €';
-  }
-
   function round2(v) {
     if (!Number.isFinite(v)) return 0;
     var r = Math.round(v * 100) / 100;
     return r === 0 ? 0 : r;
-  }
-
-  function computeNiceAxis(maxCents) {
-    var maxEuros = Math.max(0, (Number(maxCents) || 0) / 100);
-    if (maxEuros <= 0) {
-      return { maxEuros: 100, ticks: [0, 25, 50, 75, 100] };
-    }
-    var roughStep = maxEuros / 4;
-    var exp = Math.floor(Math.log10(roughStep));
-    var mag = Math.pow(10, exp);
-    var frac = roughStep / mag;
-    var niceFrac;
-    if (frac <= 1) niceFrac = 1;
-    else if (frac <= 2) niceFrac = 2;
-    else if (frac <= 2.5) niceFrac = 2.5;
-    else if (frac <= 5) niceFrac = 5;
-    else niceFrac = 10;
-    var step = niceFrac * mag;
-    var niceMax = Math.ceil(maxEuros / step) * step;
-    if (niceMax <= 0) niceMax = step * 4;
-    var ticks = [];
-    var guard = 0;
-    for (var v = 0; v <= niceMax + step * 0.001 && guard < 12; v += step) {
-      ticks.push(Math.round(v * 100) / 100);
-      guard++;
-    }
-    return { maxEuros: niceMax, ticks: ticks };
   }
 
   function getAttr(el, dataKey, attrName) {
@@ -31500,7 +31482,7 @@
         filterType: 'all',
         filterCategory: 'all',
         filterPocket: 'all',
-        confirmDeleteId: null,
+        view: 'resumen',
         modal: null
       };
     }
@@ -31533,6 +31515,32 @@
     return new Date().toISOString();
   }
 
+  // ---- v2.6: Finanzas en tres vistas (Resumen, Pockets y Movimientos) ----
+  var FIN_VIEWS = [['resumen', 'Resumen'], ['pockets', 'Pockets'], ['movimientos', 'Movimientos']];
+  var FIN_SELECT_CLS = 'w-full px-2.5 py-2 text-sm font-semibold ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[44px]';
+  var CHEVRON_PATH = '<path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />';
+
+  function currentView(finUi) {
+    return FIN_VIEWS.some(function (v) { return v[0] === finUi.view; }) ? finUi.view : 'resumen';
+  }
+
+  function formatDayMonth(iso) {
+    return Number(iso.slice(8, 10)) + ' ' + (MONTH_SHORT[Number(iso.slice(5, 7)) - 1] || '').toLowerCase();
+  }
+
+  function signedCents(cents, Finance) {
+    return (cents > 0 ? '+' : '') + Finance.formatCents(cents);
+  }
+
+  function amountRow(label, cents, Finance, esc, sub) {
+    return (
+      '<li class="flex items-center justify-between gap-3 py-2 ds-rule-b last:border-b-0">' +
+        '<span class="text-sm ds-ink min-w-0">' + esc(label) + (sub ? '<span class="block ds-meta">' + esc(sub) + '</span>' : '') + '</span>' +
+        '<span class="ds-num text-sm font-bold tabular-nums whitespace-nowrap ' + (cents > 0 ? 'ds-accent-text' : 'ds-ink') + '">' + esc(signedCents(cents, Finance)) + '</span>' +
+      '</li>'
+    );
+  }
+
   function renderPocketIcon(pocket, sizeCls, esc) {
     if (pocket.icon) {
       return '<img data-testid="fin-pocket-icon" src="' + esc(pocket.icon) + '" alt="" class="' + sizeCls + ' rounded-[8px] object-cover shrink-0" />';
@@ -31541,622 +31549,368 @@
     return '<span data-testid="fin-pocket-icon" aria-hidden="true" class="' + sizeCls + ' rounded-[8px] shrink-0 flex items-center justify-center text-lg font-bold text-white" style="background-color:' + getSeriesColor(pocket.colorSlot) + '">' + esc(initial.toUpperCase()) + '</span>';
   }
 
-  function formatShortDate(iso) {
-    return iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4);
+  function renderFinHeader(view, viewMonth, isCurrentMonth, esc) {
+    var tabs = FIN_VIEWS.map(function (v) {
+      return '<button type="button" data-testid="fin-view-' + v[0] + '" data-action="fin-view" data-view="' + v[0] + '" aria-pressed="' + (view === v[0]) + '" class="ds-btn" style="padding:0 4px">' + v[1] + '</button>';
+    }).join('');
+    // Los pockets no dependen del mes: ahí no se muestra el selector.
+    var monthNav = view === 'pockets' ? '' : (
+      '<div class="flex items-center gap-1.5">' +
+        '<button type="button" data-testid="btn-fin-month-prev" data-action="fin-month-prev" aria-label="Mes anterior" class="ds-btn ds-btn-icon">‹</button>' +
+        '<p class="flex-1 text-center text-sm font-bold ds-ink m-0" data-testid="fin-month-label">' + esc(formatMonthLabelES(viewMonth)) + '</p>' +
+        (isCurrentMonth ? '' : '<button type="button" data-testid="btn-fin-month-today" data-action="fin-month-today" class="ds-btn">Hoy</button>') +
+        '<button type="button" data-testid="btn-fin-month-next" data-action="fin-month-next" aria-label="Mes siguiente" class="ds-btn ds-btn-icon">›</button>' +
+      '</div>'
+    );
+    return (
+      '<div class="ds-band p-4 sm:p-5 space-y-3">' +
+        '<div class="flex items-start justify-between gap-3">' +
+          '<h2 class="ds-h m-0">Finanzas</h2>' +
+          '<details class="relative" data-testid="fin-menu">' +
+            '<summary class="ds-btn ds-btn-icon list-none" aria-label="Más opciones" style="list-style:none">' +
+              '<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>' +
+            '</summary>' +
+            '<div class="absolute right-0 mt-1 z-20 w-56 p-2 grid gap-1.5 ds-band2 border border-[var(--ds-rule-strong)]">' +
+              '<button type="button" data-testid="btn-fin-budgets" data-action="fin-open-budgets" class="ds-btn">Presupuestos</button>' +
+              '<button type="button" data-testid="btn-fin-new-category" data-action="fin-new-category" class="ds-btn">Nueva categoría</button>' +
+              '<button type="button" data-testid="btn-fin-copy-csv" data-action="fin-copy-csv" class="ds-btn">Copiar CSV del mes</button>' +
+            '</div>' +
+          '</details>' +
+        '</div>' +
+        '<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Vistas de Finanzas">' + tabs + '</div>' +
+        monthNav +
+      '</div>'
+    );
   }
 
-  function renderPocketHistory(pk, finUi, Finance, esc) {
+  function renderFreeCard(s, viewMonth, todayIso, Finance, esc) {
+    var isPast = viewMonth < todayIso.slice(0, 7);
+    var head;
+    if (isPast) {
+      head = (
+        '<p class="ds-label m-0">Balance del mes</p>' +
+        '<p data-testid="fin-free-value" class="ds-num text-4xl font-bold m-0 mt-1 ' + (s.balance < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(signedCents(s.balance, Finance)) + '</p>'
+      );
+    } else if (s.free.incomeCents === 0) {
+      head = (
+        '<p class="ds-label m-0">Libre hasta fin de mes</p>' +
+        '<p data-testid="fin-free-value" class="text-sm ds-ink2 m-0 mt-1">Apunta tu nómina y marca «Repetir cada mes»: así sabrás cuánto puedes gastar, incluso antes de cobrar.</p>'
+      );
+    } else {
+      var f = s.free;
+      var parts = [];
+      if (viewMonth === todayIso.slice(0, 7) && f.totalCents > 0) {
+        parts.push('Unos ' + Math.floor(f.totalCents / 100 / f.daysLeft).toLocaleString('es-ES') + ' € al día hasta fin de mes');
+      }
+      if (f.pendingIncomeCents > 0) parts.push('Cuenta con ingresos que aún no has registrado');
+      head = (
+        '<p class="ds-label m-0">' + (f.totalCents < 0 ? 'Te pasas este mes en' : 'Libre hasta fin de mes') + '</p>' +
+        '<p data-testid="fin-free-value" class="ds-num text-4xl font-bold m-0 mt-1 ' + (f.totalCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(Math.abs(f.totalCents))) + '</p>' +
+        parts.map(function (p) { return '<p class="ds-meta m-0 mt-1">' + esc(p) + '</p>'; }).join('')
+      );
+    }
+
     var rows = '';
-    for (var i = 0; i < pk.entries.length; i++) {
-      var en = pk.entries[i];
-      var key = pk.id + '|' + en.source + '|' + en.id;
-      var attrs = ' data-entry-key="' + esc(key) + '" data-entry-source="' + en.source + '" data-entry-id="' + esc(en.id) + '"';
-      var confirming = finUi.confirmPocketEntry === key;
-      rows += (
-        '<li data-testid="fin-pocket-entry" class="py-1.5 ds-rule-b">' +
-          '<div class="flex items-center justify-between gap-2">' +
-            '<div class="min-w-0">' +
-              '<p class="text-sm font-semibold ds-ink break-words m-0">' + esc(en.concept) + '</p>' +
-              '<p class="ds-meta m-0">' + esc(formatShortDate(en.date)) + '</p>' +
-            '</div>' +
-            '<div class="flex items-center gap-1 shrink-0">' +
-              '<span class="ds-num text-sm font-bold tabular-nums whitespace-nowrap ' + (en.amountCents > 0 ? 'ds-accent-text' : 'ds-ink') + '">' + esc((en.amountCents > 0 ? '+' : '') + Finance.formatCents(en.amountCents)) + '</span>' +
-              (confirming ? '' : '<button type="button" data-testid="btn-fin-pocket-entry-delete" data-action="fin-pocket-entry-ask-delete"' + attrs + ' aria-label="Borrar «' + esc(en.concept) + '»" title="Borrar" class="ds-btn ds-btn-icon ds-btn-crit" style="border-color:transparent">' + finIcon('trash') + '</button>') +
-            '</div>' +
-          '</div>' +
-          (confirming
-            ? '<div class="mt-1.5 flex flex-wrap items-center justify-between gap-2">' +
-                '<span class="text-xs font-semibold ds-crit-text">' + (en.source === 'transfer' ? '¿Borrar el traspaso en los dos pockets?' : '¿Borrar este movimiento?') + '</span>' +
-                '<span class="flex gap-1.5">' +
-                  '<button type="button" data-action="fin-pocket-entry-cancel-delete" class="ds-btn">Cancelar</button>' +
-                  '<button type="button" data-testid="btn-fin-pocket-entry-confirm" data-action="fin-pocket-entry-delete"' + attrs + ' class="ds-btn ds-btn-crit">Borrar</button>' +
-                '</span>' +
-              '</div>'
-            : '') +
+    if (isPast) {
+      rows = amountRow('Ingresos', s.income, Finance, esc) +
+        amountRow('Gasto del mes', -s.everydayExpense, Finance, esc) +
+        (s.pocketExpense ? amountRow('Gastado desde pockets', -s.pocketExpense, Finance, esc) : '');
+    } else if (s.free.incomeCents > 0) {
+      rows = amountRow(s.free.pendingIncomeCents ? 'Ingresos previstos' : 'Ingresos', s.free.incomeCents, Finance, esc) +
+        amountRow('Gasto del mes', -s.everydayExpense, Finance, esc) +
+        (s.free.pendingExpenseCents ? amountRow('Recurrentes pendientes', -s.free.pendingExpenseCents, Finance, esc) : '') +
+        (s.free.contributionsCents ? amountRow('Aportado a pockets', -s.free.contributionsCents, Finance, esc) : '');
+    }
+
+    var stats = [];
+    if (viewMonth === todayIso.slice(0, 7)) {
+      stats.push(['Gasto previsto al cierre', Finance.formatCents(s.projectedExpense), 'fin-kpi-forecast']);
+    }
+    stats.push(['Total gastado', Finance.formatCents(s.expense), 'fin-kpi-expense']);
+    if (s.savingsRatePct !== null) stats.push(['Tasa de ahorro', formatPctES(s.savingsRatePct), 'fin-kpi-savings']);
+
+    return (
+      '<section data-testid="fin-free-card" class="ds-band p-4 sm:p-5" aria-label="Resumen del mes">' +
+        head +
+        (rows ? '<ul class="list-none m-0 p-0 mt-3 ds-rule-t">' + rows + '</ul>' : '') +
+        '<dl class="m-0 mt-3 pt-3 ds-rule-t grid grid-cols-2 sm:grid-cols-3 gap-3">' + stats.map(function (st) {
+          return '<div data-testid="' + st[2] + '"><dt class="text-xs ds-ink2">' + st[0] + '</dt><dd class="ds-num text-base font-bold ds-ink m-0 mt-0.5">' + esc(st[1]) + '</dd></div>';
+        }).join('') + '</dl>' +
+      '</section>'
+    );
+  }
+
+  function renderPendingRecurring(pending, viewMonth, todayIso, catMap, Finance, esc) {
+    if (!pending.length) return '';
+    var many = pending.length > 1;
+    var rows = pending.map(function (tpl) {
+      var cat = catMap[tpl.categoryId];
+      var due = Finance.recurringDateFor(tpl, viewMonth);
+      return (
+        '<li data-testid="fin-pending-recurring-item" class="flex items-center justify-between gap-2 py-1.5 ds-rule-b last:border-b-0">' +
+          '<span class="min-w-0 text-sm font-semibold ds-ink break-words">' + esc(tpl.note || (cat ? cat.label : 'Movimiento')) +
+            '<span class="block ds-meta">' + esc((due > todayIso ? 'Se espera el ' : 'Era el ') + formatDayMonth(due)) + '</span></span>' +
+          '<span class="flex items-center gap-2 shrink-0">' +
+            '<span class="ds-num text-sm font-bold tabular-nums whitespace-nowrap ' + (tpl.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink') + '">' + esc((tpl.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tpl.amountCents)) + '</span>' +
+            (many ? '<button type="button" data-testid="btn-fin-apply-recurring" data-action="fin-apply-recurring" data-template-id="' + esc(tpl.id) + '" aria-label="Registrar solo ' + esc(tpl.note || (cat ? cat.label : 'este')) + '" title="Registrar solo este" class="ds-btn ds-btn-icon">' + finIcon('check') + '</button>' : '') +
+          '</span>' +
         '</li>'
       );
-    }
+    }).join('');
     return (
-      '<ul id="fin-pocket-history-' + esc(pk.id) + '" data-testid="fin-pocket-history" class="list-none m-0 p-0 max-h-80 overflow-y-auto" tabindex="0" aria-label="Movimientos de ' + esc(pk.label) + '">' +
-        rows +
-        '<li class="py-2.5 flex items-center justify-between gap-2 text-sm ds-ink2"><span>Cantidad inicial</span><span class="ds-num font-bold tabular-nums">' + esc(Finance.formatCents(pk.initialCents)) + '</span></li>' +
-      '</ul>'
+      '<section data-testid="fin-pending-recurring" class="ds-next p-4" aria-label="Recurrentes pendientes">' +
+        '<h3 class="ds-h2 m-0">' + (many ? 'Quedan ' + pending.length + ' recurrentes por registrar' : 'Queda 1 recurrente por registrar') + '</h3>' +
+        '<ul class="list-none m-0 p-0 mt-2">' + rows + '</ul>' +
+        '<button type="button" data-testid="btn-fin-apply-all" data-action="fin-apply-all-recurring" class="ds-btn ds-btn-accent w-full mt-2">' + (many ? 'Registrar los ' + pending.length : 'Registrar') + '</button>' +
+      '</section>'
     );
   }
 
-  function renderPocketsSection(finState, finUi, Finance, esc) {
-    var pockets = Finance.getPocketsOverview(finState);
-    var open = (finUi.openPockets && typeof finUi.openPockets === 'object') ? finUi.openPockets : {};
-    var addBtn = '<button type="button" data-testid="btn-fin-pocket-new" data-action="fin-pocket-new" class="ds-btn ds-btn-accent">Añadir pocket</button>';
-
-    if (pockets.length === 0) {
+  function renderCategoriesCard(s, pocketMap, Finance, esc) {
+    var max = s.byCategory.reduce(function (m, c) { return Math.max(m, c.amount); }, 1);
+    var rows = s.byCategory.map(function (c) {
+      var hasBudget = c.budget !== null && c.budget > 0;
+      var color = c.status === 'over' ? 'var(--ds-crit)' : getSeriesColor(c.colorSlot);
+      var width = Math.min(100, (c.amount / (hasBudget ? c.budget : max)) * 100);
+      var status = '';
+      if (c.status === 'over') {
+        status = '<span data-testid="fin-budget-status-badge" class="flex items-center gap-1 text-xs font-semibold ds-crit-text mt-1">' + finIcon('over', 'w-3.5 h-3.5 shrink-0') + 'Te has pasado ' + esc(Finance.formatCents(c.amount - c.budget)) + '</span>';
+      } else if (c.status === 'warning') {
+        status = '<span data-testid="fin-budget-status-badge" class="flex items-center gap-1 text-xs font-semibold ds-warn-text mt-1">' + finIcon('warn', 'w-3.5 h-3.5 shrink-0') + 'Quedan ' + esc(Finance.formatCents(c.budget - c.amount)) + '</span>';
+      }
       return (
-        '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" aria-label="Pockets">' +
-          '<div class="min-w-0">' +
-            '<h3 class="ds-h2 m-0">Pockets</h3>' +
-            '<p class="text-xs sm:text-sm ds-ink2 m-0 mt-1">Separa tu dinero en pockets: indica cuánto hay en cada uno y ve anotando aportaciones y gastos.</p>' +
-          '</div>' + addBtn +
-        '</section>'
-      );
-    }
-
-    var total = 0;
-    var cards = '';
-    for (var i = 0; i < pockets.length; i++) {
-      var pk = pockets[i];
-      var pid = esc(pk.id);
-      var isOpen = Boolean(open[pk.id]);
-      total += pk.balanceCents;
-      cards += (
-        '<article data-testid="fin-pocket-card" data-pocket-id="' + pid + '" class="ds-band2 p-3.5 min-w-0">' +
-          '<div class="flex items-center gap-3">' +
-            renderPocketIcon(pk, 'w-12 h-12', esc) +
-            '<div class="min-w-0 flex-1">' +
-              '<h4 class="text-sm font-bold ds-ink break-words m-0">' + esc(pk.label) + '</h4>' +
-              '<p data-testid="fin-pocket-balance" class="ds-num text-xl font-bold m-0 mt-0.5 ' + (pk.balanceCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(pk.balanceCents)) + '</p>' +
-            '</div>' +
-            '<button type="button" data-testid="btn-fin-pocket-edit" data-action="fin-pocket-edit" data-pocket-id="' + pid + '" aria-label="Editar pocket ' + esc(pk.label) + '" title="Editar" class="ds-btn ds-btn-icon">' + finIcon('edit') + '</button>' +
-          '</div>' +
-          '<div class="grid grid-cols-2 gap-2 mt-3">' +
-            '<button type="button" data-testid="btn-fin-pocket-add-in" data-action="fin-pocket-move" data-kind="aportacion" data-pocket-id="' + pid + '" class="ds-btn">+ Aportación</button>' +
-            '<button type="button" data-testid="btn-fin-pocket-add-out" data-action="fin-pocket-move" data-kind="gasto" data-pocket-id="' + pid + '" class="ds-btn">− Gasto</button>' +
-          '</div>' +
-          '<button type="button" data-testid="btn-fin-pocket-toggle" data-action="fin-pocket-toggle" data-pocket-id="' + pid + '" aria-expanded="' + isOpen + '"' + (isOpen ? ' aria-controls="fin-pocket-history-' + pid + '"' : '') + ' class="w-full min-h-[44px] mt-2 flex items-center justify-between gap-2 text-sm font-semibold ds-ink2 bg-transparent border-0 p-0 cursor-pointer">' +
-            '<span>Movimientos (' + pk.entries.length + ')</span>' +
-            '<svg class="w-4 h-4 shrink-0" style="transform:rotate(' + (isOpen ? 180 : 0) + 'deg)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" /></svg>' +
+        '<li class="ds-rule-b last:border-b-0">' +
+          '<button type="button" data-testid="fin-cat-row" data-action="fin-open-category" data-category-id="' + esc(c.categoryId) + '" class="block w-full text-left bg-transparent border-0 p-0 py-2.5 cursor-pointer" title="Ver sus movimientos">' +
+            '<span class="flex flex-wrap items-baseline justify-between gap-x-3">' +
+              '<span class="text-sm font-semibold ds-ink">' + esc(c.label) + '</span>' +
+              '<span class="whitespace-nowrap"><span class="ds-num text-sm font-bold ds-ink">' + esc(Finance.formatCents(c.amount)) + '</span>' + (hasBudget ? '<span class="ds-meta"> de ' + esc(Finance.formatCents(c.budget)) + '</span>' : '') + '</span>' +
+            '</span>' +
+            '<span class="block ds-meter mt-1.5"><span style="width:' + round2(width) + '%;background-color:' + color + '"></span></span>' +
+            status +
           '</button>' +
-          (isOpen ? renderPocketHistory(pk, finUi, Finance, esc) : '') +
-        '</article>'
+        '</li>'
       );
-    }
+    }).join('');
+
+    var pocketRows = s.byPocket.map(function (p) {
+      var pk = pocketMap[p.pocketId];
+      return amountRow(pk ? pk.label : 'Pocket', -p.amount, Finance, esc);
+    }).join('');
 
     return (
-      '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 space-y-4" aria-label="Pockets">' +
-        '<div class="flex flex-wrap items-center justify-between gap-2">' +
-          '<div>' +
-            '<h3 class="ds-h2 m-0">Pockets</h3>' +
-            '<p class="ds-meta m-0 mt-1">Total: <strong data-testid="fin-pockets-total" class="ds-num ds-ink">' + esc(Finance.formatCents(total)) + '</strong></p>' +
-          '</div>' +
-          '<div class="flex flex-wrap items-center gap-2">' +
-            (pockets.length > 1 ? '<button type="button" data-testid="btn-fin-pocket-transfer" data-action="fin-open-pocket-transfer" class="ds-btn">Mover dinero</button>' : '') +
-            addBtn +
-          '</div>' +
+      '<section data-testid="fin-categories-card" class="ds-band p-4 sm:p-5" aria-label="Gastos por categoría">' +
+        '<div class="flex items-center justify-between gap-2">' +
+          '<h3 class="ds-h2 m-0">Gasto del mes</h3>' +
+          '<button type="button" data-action="fin-open-budgets" class="ds-btn">Presupuestos</button>' +
         '</div>' +
-        '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">' + cards + '</div>' +
+        (rows ? '<ul class="list-none m-0 p-0 mt-1">' + rows + '</ul>' : '<p class="text-sm ds-ink3 m-0 mt-2">Aún no hay gastos en este mes.</p>') +
+        (pocketRows
+          ? '<div data-testid="fin-pocket-spend" class="ds-band2 p-3 mt-3">' +
+              '<p class="text-sm font-bold ds-ink m-0">Desde pockets: <span class="ds-num">' + esc(Finance.formatCents(s.pocketExpense)) + '</span></p>' +
+              '<p class="ds-meta m-0">No cuenta en los presupuestos</p>' +
+              '<ul class="list-none m-0 p-0 mt-1">' + pocketRows + '</ul>' +
+            '</div>'
+          : '') +
       '</section>'
-    );
-  }
-
-  function renderKpiStrip(summary, isCurrentMonth, Finance, esc) {
-    var balanceCls = summary.balance > 0
-      ? 'ds-accent-text'
-      : (summary.balance < 0 ? 'ds-crit-text' : 'ds-ink');
-
-    var savingsStr = summary.savingsRatePct !== null
-      ? formatPctES(summary.savingsRatePct)
-      : '—';
-
-    var forecastValStr = isCurrentMonth ? Finance.formatCents(summary.projectedExpense) : '—';
-    var forecastSubStr = isCurrentMonth
-      ? ('Balance est.: ' + Finance.formatCents(summary.projectedBalance))
-      : 'Solo disponible en el mes actual';
-
-    return (
-      '<section aria-label="Resumen del mes" class="ds-band grid grid-cols-2 lg:grid-cols-5">' +
-        '<div data-testid="fin-kpi-income" data-spotlight class="p-3.5 sm:p-4 min-w-0">' +
-          '<p class="ds-label m-0">Ingresos</p>' +
-          '<p class="ds-num-m ds-accent-text m-0 mt-1.5" data-count-key="fin-income" data-count-value="' + summary.income + '" data-count-fmt="cents">' + esc(Finance.formatCents(summary.income)) + '</p>' +
-          '<p class="ds-meta m-0 mt-1">Total del mes</p>' +
-        '</div>' +
-        '<div data-testid="fin-kpi-expense" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-l">' +
-          '<p class="ds-label m-0">Gastos</p>' +
-          '<p class="ds-num-m ds-ink m-0 mt-1.5" data-count-key="fin-expense" data-count-value="' + summary.expense + '" data-count-fmt="cents">' + esc(Finance.formatCents(summary.expense)) + '</p>' +
-          '<p class="ds-meta m-0 mt-1">Total del mes</p>' +
-        '</div>' +
-        '<div data-testid="fin-kpi-balance" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
-          '<p class="ds-label m-0">Balance</p>' +
-          '<p class="ds-num-m m-0 mt-1.5 ' + balanceCls + '" data-count-key="fin-balance" data-count-value="' + summary.balance + '" data-count-fmt="cents-signed">' + esc((summary.balance > 0 ? '+' : '') + Finance.formatCents(summary.balance)) + '</p>' +
-          '<p class="ds-meta m-0 mt-1">Ingresos − gastos</p>' +
-        '</div>' +
-        '<div data-testid="fin-kpi-savings" data-spotlight class="p-3.5 sm:p-4 min-w-0 ds-rule-t ds-rule-l lg:border-t-0">' +
-          '<p class="ds-label m-0">Tasa de ahorro</p>' +
-          '<p class="ds-num-m ds-accent-text m-0 mt-1.5">' + esc(savingsStr) + '</p>' +
-          '<p class="ds-meta m-0 mt-1">' + (summary.savingsRatePct !== null ? 'Sobre ingresos' : 'Sin ingresos este mes') + '</p>' +
-        '</div>' +
-        '<div data-testid="fin-kpi-forecast" data-spotlight class="p-3.5 sm:p-4 min-w-0 col-span-2 lg:col-span-1 ds-rule-t lg:border-t-0 lg:border-l lg:border-[var(--ds-rule)]">' +
-          '<p class="ds-label m-0">Previsión de cierre</p>' +
-          '<p class="ds-num-m ds-ink m-0 mt-1.5">' + esc(forecastValStr) + '</p>' +
-          '<p class="ds-meta m-0 mt-1 truncate">' + esc(forecastSubStr) + '</p>' +
-        '</div>' +
-      '</section>'
-    );
-  }
-
-  function renderPendingRecurringBanner(pendingRecurring, catMap, Finance, esc) {
-    if (!Array.isArray(pendingRecurring) || pendingRecurring.length === 0) return '';
-
-    var rows = '';
-    for (var i = 0; i < pendingRecurring.length; i++) {
-      var tpl = pendingRecurring[i];
-      var cat = catMap[tpl.categoryId];
-      var catLabel = cat ? cat.label : tpl.categoryId;
-      var signedAmount = (tpl.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tpl.amountCents);
-      var amtCls = tpl.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink';
-      rows += (
-        '<div data-testid="fin-pending-recurring-item" class="flex items-center justify-between gap-3 min-h-[40px] py-1.5 ds-rule-b last:border-b-0">' +
-          '<div class="min-w-0 flex-1">' +
-            '<p class="text-xs sm:text-sm font-semibold ds-ink truncate m-0">' +
-              esc(catLabel) + (tpl.note ? (' · <span class="ds-ink2 font-normal">' + esc(tpl.note) + '</span>') : '') +
-            '</p>' +
-            '<p class="ds-meta m-0">' + esc(tpl.type === 'ingreso' ? 'Ingreso recurrente' : 'Gasto recurrente') + '</p>' +
-          '</div>' +
-          '<div class="flex items-center gap-2.5 shrink-0">' +
-            '<span class="ds-num text-sm font-bold text-right tabular-nums whitespace-nowrap ' + amtCls + '">' + esc(signedAmount) + '</span>' +
-            '<button type="button" data-testid="btn-fin-apply-recurring" data-action="fin-apply-recurring" data-template-id="' + esc(tpl.id) + '" class="ds-btn ds-btn-accent shrink-0">Registrar</button>' +
-          '</div>' +
-        '</div>'
-      );
-    }
-
-    return (
-      '<div data-testid="fin-pending-recurring" class="ds-next p-4 space-y-2">' +
-        '<div class="flex items-center justify-between gap-2">' +
-          '<p class="ds-label ds-accent-text m-0">Movimientos recurrentes pendientes este mes (' + pendingRecurring.length + ')</p>' +
-        '</div>' +
-        '<div>' + rows + '</div>' +
-      '</div>'
-    );
-  }
-
-  function renderCategoryBarsCard(byCategory, totalExpense, Finance, esc) {
-    var spent = [];
-    for (var i = 0; i < byCategory.length; i++) {
-      if (byCategory[i].amount > 0) spent.push(byCategory[i]);
-    }
-
-    if (spent.length === 0) {
-      return (
-        '<div data-testid="fin-categories-card" class="ds-band p-4 sm:p-5 space-y-2.5">' +
-          '<h3 class="ds-h2 m-0">Gastos por categoría</h3>' +
-          '<p class="text-xs sm:text-sm ds-ink3 m-0">Aún no hay gastos registrados en este mes.</p>' +
-        '</div>'
-      );
-    }
-
-    var displayItems = [];
-    if (spent.length > 8) {
-      for (var k = 0; k < 8; k++) {
-        displayItems.push(spent[k]);
-      }
-      var restAmount = 0;
-      for (var r = 8; r < spent.length; r++) {
-        restAmount += spent[r].amount;
-      }
-      var restPct = totalExpense > 0 ? Math.round((restAmount / totalExpense) * 1000) / 10 : 0;
-      displayItems.push({
-        categoryId: '__otros_agrupados__',
-        label: 'Otros',
-        colorSlot: null,
-        amount: restAmount,
-        pct: restPct
-      });
-    } else {
-      displayItems = spent;
-    }
-
-    var maxAmount = displayItems[0].amount || 1;
-    for (var m = 1; m < displayItems.length; m++) {
-      if (displayItems[m].amount > maxAmount) maxAmount = displayItems[m].amount;
-    }
-
-    var W = 680;
-    var labelW = 148;
-    var rightTextW = 156;
-    var barAreaX = labelW + 10;
-    var barAreaW = W - barAreaX - rightTextW - 12;
-    var barH = 12;
-    var rowGap = 3;
-    var rowStep = barH + 14;
-    var padT = 8;
-    var H = padT * 2 + displayItems.length * rowStep;
-
-    var barsSvg = '';
-    for (var idx = 0; idx < displayItems.length; idx++) {
-      var item = displayItems[idx];
-      var yBar = padT + idx * rowStep + rowGap;
-      var barW = Math.max(4, round2((item.amount / maxAmount) * barAreaW));
-      var fill = getSeriesColor(item.colorSlot);
-      var valueText = Finance.formatCents(item.amount) + ' (' + formatPctES(item.pct) + ')';
-      var textY = round2(yBar + barH - 1.5);
-
-      barsSvg += (
-        '<g data-testid="fin-cat-bar-row" data-category-id="' + esc(item.categoryId) + '">' +
-          '<text x="' + labelW + '" y="' + textY + '" text-anchor="end" style="fill:var(--ds-ink2)" font-size="12" font-weight="600">' + esc(item.label) + '</text>' +
-          '<rect x="' + barAreaX + '" y="' + yBar + '" width="' + barAreaW + '" height="' + barH + '" rx="4" ry="4" style="fill:var(--ds-band2)" />' +
-          '<rect x="' + barAreaX + '" y="' + yBar + '" width="' + barW + '" height="' + barH + '" rx="4" ry="4" style="fill:' + fill + '">' +
-            '<title>' + esc(item.label + ': ' + valueText) + '</title>' +
-          '</rect>' +
-          '<text x="' + (barAreaX + barAreaW + 10) + '" y="' + textY + '" text-anchor="start" style="fill:var(--ds-ink2);font-family:var(--ds-mono)" font-size="11.5" font-weight="600">' + esc(valueText) + '</text>' +
-        '</g>'
-      );
-    }
-
-    return (
-      '<div data-testid="fin-categories-card" class="ds-band p-4 sm:p-5 space-y-3">' +
-        '<div class="flex items-center justify-between gap-2">' +
-          '<h3 class="ds-h2 m-0">Gastos por categoría</h3>' +
-          '<span class="ds-label">Ordenado de mayor a menor</span>' +
-        '</div>' +
-        '<div class="w-full overflow-x-auto" tabindex="0" role="region" aria-label="Gastos por categoría (desplazable)">' +
-          '<svg data-testid="svg-fin-categories" viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[460px] h-auto select-none" role="img" aria-label="Gastos por categoría en barras horizontales">' +
-            barsSvg +
-          '</svg>' +
-        '</div>' +
-      '</div>'
-    );
-  }
-
-  function renderBudgetsCard(byCategory, Finance, esc) {
-    var budgeted = [];
-    for (var i = 0; i < byCategory.length; i++) {
-      if (byCategory[i].budget !== null && byCategory[i].budget > 0) {
-        budgeted.push(byCategory[i]);
-      }
-    }
-
-    if (budgeted.length === 0) {
-      return (
-        '<div data-testid="fin-budgets-card" class="ds-band p-4 sm:p-5 space-y-2.5">' +
-          '<div class="flex items-center justify-between gap-2">' +
-            '<h3 class="ds-h2 m-0">Presupuestos mensuales</h3>' +
-            '<button type="button" data-action="fin-open-budgets" class="ds-btn">Configurar</button>' +
-          '</div>' +
-          '<p class="text-xs sm:text-sm ds-ink3 m-0">Fija un límite mensual por categoría de gasto para controlar tu presupuesto con avisos automáticos.</p>' +
-        '</div>'
-      );
-    }
-
-    var rowsHtml = '';
-    for (var b = 0; b < budgeted.length; b++) {
-      var item = budgeted[b];
-      var statusMeta = BUDGET_STATUS_META[item.status] || BUDGET_STATUS_META.ok;
-      var fillPct = Math.max(0, Math.min(100, Number(item.budgetPct) || 0));
-
-      rowsHtml += (
-        '<div data-testid="fin-budget-row" data-category-id="' + esc(item.categoryId) + '" data-status="' + esc(item.status || 'ok') + '" class="py-2 ds-rule-b last:border-b-0 space-y-1.5">' +
-          '<div class="flex flex-wrap items-center justify-between gap-2 min-h-[32px]">' +
-            '<div class="flex items-center gap-2 min-w-0">' +
-              '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + getSeriesColor(item.colorSlot) + '" aria-hidden="true"></span>' +
-              '<span class="text-xs sm:text-sm font-semibold ds-ink truncate">' + esc(item.label) + '</span>' +
-            '</div>' +
-            '<div class="flex items-center gap-2 shrink-0">' +
-              '<span class="ds-num text-xs font-semibold ds-ink2 text-right tabular-nums">' + esc(Finance.formatCents(item.amount) + ' / ' + Finance.formatCents(item.budget) + ' (' + formatPctES(item.budgetPct) + ')') + '</span>' +
-              '<span data-testid="fin-budget-status-badge" class="ds-status ' + statusMeta.statusClass + '">' +
-                finIcon(statusMeta.iconName) +
-                '<span>' + esc(statusMeta.label) + '</span>' +
-              '</span>' +
-            '</div>' +
-          '</div>' +
-          '<div class="ds-meter' + statusMeta.meterClass + '">' +
-            '<span style="width:' + round2(fillPct) + '%"></span>' +
-          '</div>' +
-        '</div>'
-      );
-    }
-
-    return (
-      '<div data-testid="fin-budgets-card" class="ds-band p-4 sm:p-5 space-y-3">' +
-        '<div class="flex items-center justify-between gap-2">' +
-          '<h3 class="ds-h2 m-0">Presupuestos mensuales</h3>' +
-          '<button type="button" data-action="fin-open-budgets" class="ds-btn">Editar presupuestos</button>' +
-        '</div>' +
-        '<div>' + rowsHtml + '</div>' +
-      '</div>'
     );
   }
 
   function renderTrendCard(trend, Finance, esc) {
-    var W = 1100;
-    var H = 280;
-    var padL = 62;
-    var padR = 16;
-    var padT = 20;
-    var padB = 38;
-    var chartW = W - padL - padR;
-    var chartH = H - padT - padB;
-    var baseY = padT + chartH;
-
-    var maxCents = 0;
-    for (var i = 0; i < trend.length; i++) {
-      if (trend[i].income > maxCents) maxCents = trend[i].income;
-      if (trend[i].expense > maxCents) maxCents = trend[i].expense;
-    }
-
-    var axis = computeNiceAxis(maxCents);
-    var maxEuros = axis.maxEuros;
-    var ticks = axis.ticks;
-
-    var yPos = function (centsVal) {
-      var eur = Math.max(0, (Number(centsVal) || 0) / 100);
-      var ratio = Math.max(0, Math.min(1, eur / maxEuros));
-      return round2(baseY - ratio * chartH);
+    var shown = trend.slice(-6);
+    var max = shown.reduce(function (m, t) { return Math.max(m, t.income, t.expense); }, 1);
+    var bar = function (cents, color) {
+      return '<span class="rounded-t-[2px]" style="width:40%;max-width:28px;height:' + round2((cents / max) * 100) + '%;' + (cents > 0 ? 'min-height:2px;' : '') + 'background-color:' + color + '"></span>';
     };
-
-    var gridHtml = '<g data-axis="y">';
-    for (var ti = 0; ti < ticks.length; ti++) {
-      var tk = ticks[ti];
-      var ty = round2(baseY - Math.min(1, tk / maxEuros) * chartH);
-      gridHtml += (
-        '<line x1="' + padL + '" y1="' + ty + '" x2="' + (W - padR) + '" y2="' + ty + '" style="stroke:var(--ds-rule)" stroke-width="1" />' +
-        '<text x="' + (padL - 8) + '" y="' + round2(ty + 4) + '" text-anchor="end" style="fill:var(--ds-ink3);font-family:var(--ds-mono)" font-size="10.5" font-weight="500">' + esc(formatAxisEuros(tk)) + '</text>'
+    var cols = shown.map(function (m) {
+      return (
+        '<li data-testid="fin-trend-month-group" data-month="' + esc(m.month) + '" class="flex-1 min-w-0 text-center" title="' + esc(formatMonthLabelES(m.month) + ': ingresos ' + Finance.formatCents(m.income) + ', gastos ' + Finance.formatCents(m.expense)) + '">' +
+          '<span class="flex items-end justify-center gap-[3px] h-32 ds-rule-b">' + bar(m.income, 'var(--ds-income)') + bar(m.expense, 'var(--ds-expense)') + '</span>' +
+          '<span class="block text-xs font-semibold ds-ink2 mt-1">' + esc(MONTH_SHORT[Number(m.month.slice(5)) - 1]) + '</span>' +
+        '</li>'
       );
-    }
-    gridHtml += '</g>';
-
-    var count = trend.length || 12;
-    var colW = chartW / count;
-    var barGap = 2;
-    var barW = round2(Math.max(6, Math.min(16, (colW - 12 - barGap) / 2)));
-    var groupW = barW * 2 + barGap;
-
-    var barsHtml = '';
-    var tableRowsHtml = '';
-
-    for (var mIdx = 0; mIdx < trend.length; mIdx++) {
-      var m = trend[mIdx];
-      var cx = round2(padL + colW * mIdx + colW / 2);
-      var startX = round2(cx - groupW / 2);
-
-      var incY = yPos(m.income);
-      var incH = round2(Math.max(0, baseY - incY));
-      var expY = yPos(m.expense);
-      var expH = round2(Math.max(0, baseY - expY));
-
-      var monthFull = formatMonthLabelES(m.month);
-      var monthShort = formatMonthShortES(m.month);
-      var tooltipText = monthFull + ' — Ingresos: ' + Finance.formatCents(m.income) + ' · Gastos: ' + Finance.formatCents(m.expense) + ' · Balance: ' + Finance.formatCents(m.balance);
-
-      barsHtml += (
-        '<g data-testid="fin-trend-month-group" data-month="' + esc(m.month) + '">' +
-          '<rect x="' + startX + '" y="' + incY + '" width="' + barW + '" height="' + incH + '" rx="' + (incH >= 3 ? 2 : 0) + '" ry="' + (incH >= 3 ? 2 : 0) + '" style="fill:var(--ds-income)">' +
-            '<title>' + esc(tooltipText) + '</title>' +
-          '</rect>' +
-          '<rect x="' + round2(startX + barW + barGap) + '" y="' + expY + '" width="' + barW + '" height="' + expH + '" rx="' + (expH >= 3 ? 2 : 0) + '" ry="' + (expH >= 3 ? 2 : 0) + '" style="fill:var(--ds-expense)">' +
-            '<title>' + esc(tooltipText) + '</title>' +
-          '</rect>' +
-          '<text x="' + cx + '" y="' + (H - 14) + '" text-anchor="middle" style="fill:var(--ds-ink3);font-family:var(--ds-mono)" font-size="10" font-weight="600">' + esc(monthShort) + '</text>' +
-        '</g>'
-      );
-
-      var rowBalCls = m.balance > 0 ? 'ds-accent-text' : (m.balance < 0 ? 'ds-crit-text' : 'ds-ink');
-      tableRowsHtml += (
+    }).join('');
+    var key = function (color, label, cents) {
+      return '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px]" style="background-color:' + color + '" aria-hidden="true"></span>' + label + ' <strong class="ds-num ds-ink">' + esc(Finance.formatCents(cents)) + '</strong></span>';
+    };
+    var last = shown[shown.length - 1];
+    var table = trend.map(function (m) {
+      return (
         '<tr class="ds-rule-t">' +
-          '<td class="py-2 pr-3 font-semibold ds-ink">' + esc(monthFull) + '</td>' +
-          '<td class="py-2 px-3 ds-num text-right tabular-nums ds-accent-text font-semibold">' + esc(Finance.formatCents(m.income)) + '</td>' +
-          '<td class="py-2 px-3 ds-num text-right tabular-nums ds-ink2 font-semibold">' + esc(Finance.formatCents(m.expense)) + '</td>' +
-          '<td class="py-2 pl-3 ds-num text-right tabular-nums font-bold ' + rowBalCls + '">' + esc((m.balance > 0 ? '+' : '') + Finance.formatCents(m.balance)) + '</td>' +
+          '<td class="py-2 pr-2 font-semibold ds-ink whitespace-nowrap">' + esc(formatMonthShortES(m.month)) + '</td>' +
+          '<td class="py-2 px-1 ds-num text-right ds-accent-text">' + esc(Finance.formatCents(m.income)) + '</td>' +
+          '<td class="py-2 px-1 ds-num text-right ds-ink2">' + esc(Finance.formatCents(m.expense)) + '</td>' +
+          '<td class="py-2 pl-1 ds-num text-right font-bold ' + (m.balance < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(m.balance)) + '</td>' +
         '</tr>'
       );
-    }
-
+    }).join('');
     return (
-      '<div data-testid="fin-trend-card" class="ds-band p-4 sm:p-5 space-y-3.5">' +
-        '<div class="flex flex-wrap items-center justify-between gap-2">' +
-          '<div>' +
-            '<h3 class="ds-h2 m-0">Tendencia de 12 meses</h3>' +
-            '<p class="ds-meta m-0 mt-0.5">Comparativa mensual de ingresos y gastos sobre un único eje vertical.</p>' +
-          '</div>' +
-          '<div class="flex items-center gap-3 text-xs font-semibold ds-ink2" aria-label="Leyenda del gráfico">' +
-            '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px] inline-block" style="background-color:var(--ds-income)" aria-hidden="true"></span>Ingresos</span>' +
-            '<span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[2px] inline-block" style="background-color:var(--ds-expense)" aria-hidden="true"></span>Gastos</span>' +
-          '</div>' +
-        '</div>' +
-        '<div class="w-full overflow-x-auto" tabindex="0" role="region" aria-label="Tendencia de ingresos y gastos (desplazable)">' +
-          '<svg data-testid="svg-fin-trend" viewBox="0 0 ' + W + ' ' + H + '" class="w-full min-w-[540px] h-auto select-none" role="img" aria-label="Tendencia de ingresos y gastos de los últimos 12 meses">' +
-            gridHtml +
-            barsHtml +
-          '</svg>' +
-        '</div>' +
-        '<details data-testid="fin-trend-table-details" class="pt-1">' +
-          '<summary class="cursor-pointer ds-label ds-accent-text select-none">Ver tabla de datos</summary>' +
-          '<div class="mt-2.5 overflow-x-auto" tabindex="0" role="region" aria-label="Tabla de ingresos y gastos (desplazable)">' +
-            '<table class="w-full text-xs text-left border-collapse">' +
-              '<thead>' +
-                '<tr class="ds-label">' +
-                  '<th class="py-1.5 pr-3">Mes</th>' +
-                  '<th class="py-1.5 px-3 text-right">Ingresos</th>' +
-                  '<th class="py-1.5 px-3 text-right">Gastos</th>' +
-                  '<th class="py-1.5 pl-3 text-right">Balance</th>' +
-                '</tr>' +
-              '</thead>' +
-              '<tbody>' + tableRowsHtml + '</tbody>' +
-            '</table>' +
-          '</div>' +
+      '<section data-testid="fin-trend-card" class="ds-band p-4 sm:p-5 space-y-3" aria-label="Tendencia">' +
+        '<h3 class="ds-h2 m-0">Últimos 6 meses</h3>' +
+        '<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs ds-ink2"><span class="font-semibold">' + esc(formatMonthLabelES(last.month)) + ':</span>' + key('var(--ds-income)', 'Ingresos', last.income) + key('var(--ds-expense)', 'Gastos', last.expense) + '</div>' +
+        '<ul class="list-none m-0 p-0 flex gap-2">' + cols + '</ul>' +
+        '<details data-testid="fin-trend-table-details">' +
+          '<summary class="cursor-pointer text-sm font-semibold ds-accent-text py-2">Ver los 12 meses en tabla</summary>' +
+          '<table class="w-full border-collapse" style="font-size:11px">' +
+            '<thead><tr class="ds-ink2"><th class="py-1.5 text-left">Mes</th><th class="text-right">Ingresos</th><th class="text-right">Gastos</th><th class="text-right">Balance</th></tr></thead>' +
+            '<tbody>' + table + '</tbody>' +
+          '</table>' +
         '</details>' +
-      '</div>'
+      '</section>'
     );
   }
 
-  function renderTransactionsSection(txList, allCategories, catMap, finState, finUi, Finance, esc) {
-    var filterType = (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : 'all';
-    var filterCategory = typeof finUi.filterCategory === 'string' && finUi.filterCategory ? finUi.filterCategory : 'all';
-    var filterPocket = typeof finUi.filterPocket === 'string' && finUi.filterPocket ? finUi.filterPocket : 'all';
-    var searchVal = typeof finUi.search === 'string' ? finUi.search : '';
-    var confirmDeleteId = typeof finUi.confirmDeleteId === 'string' ? finUi.confirmDeleteId : null;
-
-    var pocketList = (finState && finState.pockets && Array.isArray(finState.pockets.list)) ? finState.pockets.list : [];
-    var pocketMap = {};
-    for (var pi = 0; pi < pocketList.length; pi++) {
-      pocketMap[pocketList[pi].id] = pocketList[pi];
-    }
-
-    var catOptionsHtml = '<option value="all"' + (filterCategory === 'all' ? ' selected' : '') + '>Todas las categorías</option>';
-    for (var c = 0; c < allCategories.length; c++) {
-      var cat = allCategories[c];
-      if (filterType !== 'all' && cat.type !== filterType) continue;
-      catOptionsHtml += '<option value="' + esc(cat.id) + '"' + (filterCategory === cat.id ? ' selected' : '') + '>' + esc(cat.label) + '</option>';
-    }
-
-    var pocketOptionsHtml = '<option value="all"' + (filterPocket === 'all' ? ' selected' : '') + '>Todos los pockets</option>' +
-      '<option value="none"' + (filterPocket === 'none' ? ' selected' : '') + '>Sin pocket</option>';
-    for (var po = 0; po < pocketList.length; po++) {
-      pocketOptionsHtml += '<option value="' + esc(pocketList[po].id) + '"' + (filterPocket === pocketList[po].id ? ' selected' : '') + '>' + esc(pocketList[po].label) + '</option>';
-    }
-
-    var bodyHtml = '';
-    if (txList.length === 0) {
-      var hasFilters = filterType !== 'all' || filterCategory !== 'all' || filterPocket !== 'all' || Boolean(searchVal.trim());
-      bodyHtml = (
-        '<div data-testid="fin-empty-state" class="ds-band2 p-6 text-center space-y-2">' +
-          '<p class="text-sm sm:text-base font-bold ds-ink m-0">' +
-            (hasFilters ? 'No hay movimientos que coincidan con tus filtros.' : 'Aún no hay movimientos registrados en este mes.') +
-          '</p>' +
-          '<p class="text-xs sm:text-sm ds-ink3 max-w-md mx-auto m-0">' +
-            (hasFilters
-              ? 'Prueba a cambiar el tipo, la categoría o el término de búsqueda.'
-              : 'Registra tus ingresos y gastos para ver el desglose por categoría, presupuestos y previsión de cierre.') +
-          '</p>' +
-          '<div class="pt-2">' +
-            (hasFilters
-              ? '<button type="button" data-action="fin-clear-filters" class="ds-btn">Limpiar filtros</button>'
-              : '<button type="button" data-action="fin-new" class="ds-btn ds-btn-accent">Registrar primer movimiento</button>') +
-          '</div>' +
-        '</div>'
+  function renderPocketHistory(pk, Finance, esc) {
+    var rows = pk.entries.map(function (en) {
+      return (
+        '<li class="ds-rule-b">' +
+          '<button type="button" data-testid="fin-pocket-entry" data-action="fin-pocket-entry-edit" data-entry-source="' + en.source + '" data-entry-id="' + esc(en.id) + '" class="w-full min-h-[48px] py-1.5 flex items-center justify-between gap-2 text-left bg-transparent border-0 px-0 cursor-pointer" title="Editar">' +
+            '<span class="min-w-0"><span class="block text-sm font-semibold ds-ink break-words">' + esc(en.concept) + '</span>' +
+              '<span class="block ds-meta">' + esc((en.pending ? 'Previsto · ' : '') + formatDayMonth(en.date) + ' ' + en.date.slice(0, 4) + (en.category ? ' · ' + en.category : '')) + '</span></span>' +
+            '<span class="ds-num text-sm font-bold whitespace-nowrap ' + (en.pending ? 'ds-ink3' : (en.amountCents > 0 ? 'ds-accent-text' : 'ds-ink')) + '">' + esc(signedCents(en.amountCents, Finance)) + '</span>' +
+          '</button>' +
+        '</li>'
       );
-    } else {
-      // Group by day preserving descending order
-      var groups = [];
-      var groupMap = {};
-      for (var i = 0; i < txList.length; i++) {
-        var tx = txList[i];
-        if (!groupMap[tx.date]) {
-          groupMap[tx.date] = { date: tx.date, items: [] };
-          groups.push(groupMap[tx.date]);
-        }
-        groupMap[tx.date].items.push(tx);
-      }
+    }).join('');
+    return (
+      '<ul data-testid="fin-pocket-history" class="list-none m-0 p-0 max-h-96 overflow-y-auto" tabindex="0" aria-label="Movimientos de ' + esc(pk.label) + '">' +
+        rows +
+        '<li class="py-2.5 flex items-center justify-between gap-2 text-sm ds-ink2"><span>Cantidad inicial</span><span class="ds-num font-bold">' + esc(Finance.formatCents(pk.initialCents)) + '</span></li>' +
+      '</ul>'
+    );
+  }
 
-      var groupsHtml = '';
-      for (var g = 0; g < groups.length; g++) {
-        var grp = groups[g];
-        var rowsHtml = '';
-        for (var j = 0; j < grp.items.length; j++) {
-          var item = grp.items[j];
-          var itemCat = catMap[item.categoryId];
-          var itemCatLabel = itemCat ? itemCat.label : item.categoryId;
-          var dotColor = getSeriesColor(itemCat ? itemCat.colorSlot : null);
-          var isIncome = item.type === 'ingreso';
-          var amountStr = (isIncome ? '+' : '-') + Finance.formatCents(item.amountCents);
-          var amountCls = isIncome ? 'ds-accent-text' : 'ds-ink';
-          var isConfirming = Boolean(confirmDeleteId && confirmDeleteId === item.id);
-
-          var actionBtns = isConfirming
-            ? ''
-            : (
-              '<div class="flex items-center gap-1 shrink-0">' +
-                '<button type="button" data-testid="btn-fin-edit" data-action="fin-edit" data-tx-id="' + esc(item.id) + '" aria-label="Editar movimiento" title="Editar" class="ds-btn ds-btn-icon">' + finIcon('edit') + '</button>' +
-                '<button type="button" data-testid="btn-fin-delete" data-action="fin-request-delete" data-tx-id="' + esc(item.id) + '" aria-label="Borrar movimiento" title="Borrar" class="ds-btn ds-btn-icon ds-btn-crit">' + finIcon('trash') + '</button>' +
-              '</div>'
-            );
-
-          var confirmBar = isConfirming
-            ? (
-              '<div data-testid="fin-delete-confirm" class="mt-2 p-2.5 ds-band2 flex flex-wrap items-center justify-between gap-2">' +
-                '<span class="text-xs font-semibold ds-crit-text">¿Borrar este movimiento?</span>' +
-                '<div class="flex items-center gap-1.5">' +
-                  '<button type="button" data-action="fin-cancel-delete" class="ds-btn">Cancelar</button>' +
-                  '<button type="button" data-testid="btn-fin-confirm-delete" data-action="fin-confirm-delete" data-tx-id="' + esc(item.id) + '" class="ds-btn ds-btn-crit">Confirmar borrado</button>' +
-                '</div>' +
-              '</div>'
-            )
-            : '';
-
-          var itemPocket = item.pocketId ? pocketMap[item.pocketId] : null;
-          var pocketBadgeHtml = itemPocket
-            ? (
-              '<span data-testid="fin-tx-pocket-badge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] ds-band2 ds-meta">' +
-                '<span class="w-1.5 h-1.5 rounded-[1px] shrink-0" style="background-color:' + getSeriesColor(itemPocket.colorSlot) + '" aria-hidden="true"></span>' +
-                '<span>' + esc(itemPocket.label) + '</span>' +
-              '</span>'
-            )
-            : '';
-
-          rowsHtml += (
-            '<div data-testid="fin-tx-row" data-tx-id="' + esc(item.id) + '" data-flip-key="fin-' + esc(item.id) + '" class="py-1.5 ds-rule-b last:border-b-0">' +
-              '<div class="flex items-center justify-between gap-2 min-h-[40px]">' +
-                '<div class="flex items-center gap-2.5 min-w-0 flex-1">' +
-                  '<span class="w-2.5 h-2.5 rounded-[2px] shrink-0" style="background-color:' + dotColor + '" aria-hidden="true"></span>' +
-                  '<div class="min-w-0">' +
-                    '<div class="flex flex-wrap items-center gap-1.5">' +
-                      '<span class="text-xs sm:text-sm font-semibold ds-ink">' + esc(itemCatLabel) + '</span>' +
-                      pocketBadgeHtml +
-                      (item.recurring ? '<span class="ds-label ds-accent-text">Recurrente</span>' : '') +
-                    '</div>' +
-                    (item.note ? '<p class="text-xs ds-ink3 break-words m-0">' + esc(item.note) + '</p>' : '') +
-                  '</div>' +
-                '</div>' +
-                '<div class="flex items-center gap-2 shrink-0">' +
-                  '<span class="ds-num text-sm font-bold text-right tabular-nums whitespace-nowrap ' + amountCls + '">' + esc(amountStr) + '</span>' +
-                  actionBtns +
-                '</div>' +
-              '</div>' +
-              confirmBar +
-            '</div>'
-          );
-        }
-
-        groupsHtml += (
-          '<div data-testid="fin-day-group" data-date="' + esc(grp.date) + '" class="space-y-1">' +
-            '<p class="ds-label m-0 pb-1 ds-rule-b">' + esc(upperFirst(formatLongDateES(grp.date))) + '</p>' +
-            '<div>' + rowsHtml + '</div>' +
+  function renderPocketsView(finState, finUi, todayIso, Finance, esc) {
+    var pockets = Finance.getPocketsOverview(finState, todayIso);
+    var open = (finUi.openPockets && typeof finUi.openPockets === 'object') ? finUi.openPockets : {};
+    var addBtn = '<button type="button" data-testid="btn-fin-pocket-new" data-action="fin-pocket-new" class="ds-btn ds-btn-accent">Añadir pocket</button>';
+    if (pockets.length === 0) {
+      return (
+        '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5 space-y-3" aria-label="Pockets">' +
+          '<h3 class="ds-h2 m-0">Crea tu primer pocket</h3>' +
+          '<p class="text-sm ds-ink2 m-0">Indica cuánto hay en cada uno y ve anotando aportaciones y gastos.</p>' + addBtn +
+        '</section>'
+      );
+    }
+    var total = 0;
+    var items = pockets.map(function (pk) {
+      total += pk.balanceCents;
+      var pid = esc(pk.id);
+      var isOpen = Boolean(open[pk.id]);
+      var pct = pk.goalCents ? Math.max(0, Math.min(100, (pk.balanceCents / pk.goalCents) * 100)) : 0;
+      var pendingText = pk.pendingCents ? signedCents(pk.pendingCents, Finance) + ' previsto' : '';
+      var detail = '';
+      if (isOpen) {
+        var goalLeft = pk.goalCents ? pk.goalCents - pk.balanceCents : 0;
+        detail = (
+          '<div data-testid="fin-pocket-detail" class="pb-3 space-y-3">' +
+            (pk.goalCents
+              ? '<p data-testid="fin-pocket-goal" class="flex flex-wrap justify-between gap-2 text-xs ds-ink2 m-0"><span>Meta: ' + esc(Finance.formatCents(pk.goalCents)) + '</span><span>' + (goalLeft > 0 ? 'Faltan ' + esc(Finance.formatCents(goalLeft)) : 'Conseguida') + '</span></p>'
+              : '') +
+            '<div class="grid gap-2" style="grid-template-columns:1fr 1fr auto">' +
+              '<button type="button" data-testid="btn-fin-pocket-add-in" data-action="fin-pocket-move" data-pocket-id="' + pid + '" class="ds-btn" style="padding:0 6px">+ Aportación</button>' +
+              '<button type="button" data-testid="btn-fin-pocket-add-out" data-action="fin-new" data-pocket-id="' + pid + '" class="ds-btn" style="padding:0 6px">− Gasto</button>' +
+              '<button type="button" data-testid="btn-fin-pocket-edit" data-action="fin-pocket-edit" data-pocket-id="' + pid + '" aria-label="Editar pocket ' + esc(pk.label) + '" title="Editar" class="ds-btn ds-btn-icon">' + finIcon('edit') + '</button>' +
+            '</div>' +
+            renderPocketHistory(pk, Finance, esc) +
           '</div>'
         );
       }
+      return (
+        '<li data-testid="fin-pocket-card" data-pocket-id="' + pid + '" class="ds-rule-b last:border-b-0">' +
+          '<button type="button" data-testid="btn-fin-pocket-toggle" data-action="fin-pocket-toggle" data-pocket-id="' + pid + '" aria-expanded="' + isOpen + '" class="w-full py-2.5 flex items-center gap-3 text-left bg-transparent border-0 px-0 cursor-pointer">' +
+            renderPocketIcon(pk, 'w-11 h-11', esc) +
+            '<span class="min-w-0 flex-1">' +
+              '<span class="block text-sm font-bold ds-ink break-words">' + esc(pk.label) + '</span>' +
+              (pendingText ? '<span data-testid="fin-pocket-pending" class="block ds-meta">' + esc(pendingText) + '</span>' : '') +
+              (pk.goalCents ? '<span class="block ds-meter mt-1.5" style="background-color:var(--ds-rule)"><span style="width:' + round2(pct) + '%;background-color:' + getSeriesColor(pk.colorSlot) + '"></span></span>' : '') +
+            '</span>' +
+            '<span data-testid="fin-pocket-balance" class="ds-num text-base font-bold whitespace-nowrap ' + (pk.balanceCents < 0 ? 'ds-crit-text' : 'ds-ink') + '">' + esc(Finance.formatCents(pk.balanceCents)) + '</span>' +
+            '<svg class="w-4 h-4 shrink-0 ds-ink3" style="transform:rotate(' + (isOpen ? 180 : 0) + 'deg)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">' + CHEVRON_PATH + '</svg>' +
+          '</button>' + detail +
+        '</li>'
+      );
+    }).join('');
+    return (
+      '<section data-testid="fin-pockets-section" class="ds-band p-4 sm:p-5" aria-label="Pockets">' +
+        '<p class="ds-label m-0">Total en pockets</p>' +
+        '<p data-testid="fin-pockets-total" class="ds-num text-3xl font-bold ds-ink m-0 mt-1">' + esc(Finance.formatCents(total)) + '</p>' +
+        '<ul class="list-none m-0 p-0 mt-2 ds-rule-t">' + items + '</ul>' +
+        '<div class="flex flex-wrap gap-2 mt-3">' + addBtn +
+          (pockets.length > 1 ? '<button type="button" data-testid="btn-fin-pocket-transfer" data-action="fin-open-pocket-transfer" class="ds-btn">Mover dinero</button>' : '') +
+        '</div>' +
+      '</section>'
+    );
+  }
 
-      bodyHtml = '<div class="space-y-4">' + groupsHtml + '</div>';
+  function renderTransactionsView(txList, allCategories, catMap, finState, finUi, Finance, esc) {
+    var filterType = (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : 'all';
+    var filterCategory = finUi.filterCategory || 'all';
+    var filterPocket = finUi.filterPocket || 'all';
+    var search = typeof finUi.search === 'string' ? finUi.search : '';
+    var pocketMap = {};
+    finState.pockets.list.forEach(function (p) { pocketMap[p.id] = p; });
+    var active = [filterType, filterCategory, filterPocket].filter(function (f) { return f !== 'all'; }).length;
+    var opt = function (value, label, selected) {
+      return '<option value="' + esc(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>';
+    };
+
+    var filters = '';
+    if (finUi.showFilters) {
+      filters = (
+        '<div data-testid="fin-filters" class="grid grid-cols-1 sm:grid-cols-3 gap-2">' +
+          '<select data-testid="fin-filter-type" data-action="fin-filter-type" aria-label="Filtrar por tipo" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todos los tipos', filterType) + opt('gasto', 'Solo gastos', filterType) + opt('ingreso', 'Solo ingresos', filterType) + '</select>' +
+          '<select data-testid="fin-filter-category" data-action="fin-filter-category" aria-label="Filtrar por categoría" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Todas las categorías', filterCategory) +
+            allCategories.filter(function (c) { return filterType === 'all' || c.type === filterType; }).map(function (c) { return opt(c.id, c.label, filterCategory); }).join('') + '</select>' +
+          '<select id="fin-filter-pocket" data-testid="fin-filter-pocket" data-action="fin-filter-pocket" aria-label="Filtrar por pocket" class="' + FIN_SELECT_CLS + '">' + opt('all', 'Con y sin pocket', filterPocket) + opt('none', 'Sin pocket', filterPocket) +
+            finState.pockets.list.map(function (p) { return opt(p.id, p.label, filterPocket); }).join('') + '</select>' +
+        '</div>'
+      );
+    }
+
+    var body = '';
+    var hasFilters = active > 0 || Boolean(search.trim());
+    if (txList.length === 0) {
+      body = '<p data-testid="fin-empty-state" class="text-sm ds-ink2 m-0 py-4">' + (hasFilters ? 'Ningún movimiento coincide.' : 'Aún no hay movimientos en este mes.') + '</p>';
+    } else {
+      var lastDate = '';
+      txList.forEach(function (tx) {
+        if (tx.date !== lastDate) {
+          if (lastDate) body += '</ul>';
+          body += '<p data-testid="fin-day-group" class="text-xs font-semibold ds-ink3 m-0 pt-3 pb-1 ds-rule-b">' + esc(upperFirst(formatLongDateES(tx.date)).replace(/ de \d{4}$/, '')) + '</p><ul class="list-none m-0 p-0">';
+          lastDate = tx.date;
+        }
+        var cat = catMap[tx.categoryId];
+        var catLabel = cat ? cat.label : tx.categoryId;
+        var pk = tx.pocketId ? pocketMap[tx.pocketId] : null;
+        var sub = [];
+        if (tx.note) sub.push(catLabel);
+        if (pk) sub.push('Pocket ' + pk.label);
+        if (tx.recurring) sub.push('Cada mes');
+        if (tx.oneOff) sub.push('Puntual');
+        var title = tx.note || catLabel;
+        body += (
+          '<li data-flip-key="fin-' + esc(tx.id) + '" class="ds-rule-b last:border-b-0">' +
+            '<button type="button" data-testid="fin-tx-row" data-action="fin-edit" data-tx-id="' + esc(tx.id) + '" title="Editar" class="w-full min-h-[52px] py-1.5 flex items-center gap-3 text-left bg-transparent border-0 px-0 cursor-pointer">' +
+              '<span class="w-8 h-8 rounded-[8px] shrink-0 flex items-center justify-center text-sm font-bold text-white" style="background-color:' + getSeriesColor(cat ? cat.colorSlot : null) + '" aria-hidden="true">' + esc((Array.from(catLabel)[0] || '').toUpperCase()) + '</span>' +
+              '<span class="min-w-0 flex-1"><span class="block text-sm font-semibold ds-ink break-words">' + esc(title) + '</span>' + (sub.length ? '<span class="block text-xs ds-ink3">' + esc(sub.join(' · ')) + '</span>' : '') + '</span>' +
+              '<span class="ds-num text-sm font-bold whitespace-nowrap ' + (tx.type === 'ingreso' ? 'ds-accent-text' : 'ds-ink') + '">' + esc((tx.type === 'ingreso' ? '+' : '-') + Finance.formatCents(tx.amountCents)) + '</span>' +
+            '</button>' +
+          '</li>'
+        );
+      });
+      body += '</ul>';
     }
 
     return (
-      '<div data-testid="fin-transactions-card" class="ds-band p-4 sm:p-5 space-y-4">' +
-        '<div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">' +
-          '<h3 class="ds-h2 m-0">Movimientos del mes (' + txList.length + ')</h3>' +
-          '<div class="flex flex-wrap items-center gap-2">' +
-            '<select data-testid="fin-filter-type" data-action="fin-filter-type" aria-label="Filtrar por tipo" class="px-2.5 py-2 text-xs font-semibold ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[36px]">' +
-              '<option value="all"' + (filterType === 'all' ? ' selected' : '') + '>Todos los tipos</option>' +
-              '<option value="gasto"' + (filterType === 'gasto' ? ' selected' : '') + '>Solo gastos</option>' +
-              '<option value="ingreso"' + (filterType === 'ingreso' ? ' selected' : '') + '>Solo ingresos</option>' +
-            '</select>' +
-            '<select data-testid="fin-filter-category" data-action="fin-filter-category" aria-label="Filtrar por categoría" class="px-2.5 py-2 text-xs font-semibold ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[36px]">' +
-              catOptionsHtml +
-            '</select>' +
-            '<select id="fin-filter-pocket" data-testid="fin-filter-pocket" data-action="fin-filter-pocket" aria-label="Filtrar por pocket" class="px-2.5 py-2 text-xs font-semibold ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[36px]">' +
-              pocketOptionsHtml +
-            '</select>' +
-            '<input id="fin-search-input" type="search" data-testid="fin-search-input" data-action="fin-search" value="' + esc(searchVal) + '" placeholder="Buscar nota o categoría..." aria-label="Buscar movimientos" class="px-2.5 py-2 text-xs sm:text-sm ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[36px] min-w-[160px] flex-1 sm:flex-none" />' +
-          '</div>' +
+      '<section data-testid="fin-transactions-card" class="ds-band p-4 sm:p-5 space-y-2" aria-label="Movimientos">' +
+        '<div class="flex gap-2">' +
+          '<input id="fin-search-input" type="search" data-testid="fin-search-input" data-action="fin-search" value="' + esc(search) + '" placeholder="Buscar" aria-label="Buscar movimientos" class="flex-1 min-w-0 px-3 py-2 text-sm ds-ink bg-white border border-slate-300 rounded-[3px] min-h-[44px]" />' +
+          '<button type="button" data-testid="btn-fin-filters" data-action="fin-toggle-filters" aria-expanded="' + Boolean(finUi.showFilters) + '" class="ds-btn">Filtrar' + (active ? ' (' + active + ')' : '') + '</button>' +
         '</div>' +
-        bodyHtml +
-      '</div>'
+        filters +
+        (hasFilters ? '<div class="flex items-center justify-between gap-2"><span class="text-xs ds-ink2">' + txList.length + (txList.length === 1 ? ' resultado' : ' resultados') + '</span><button type="button" data-action="fin-clear-filters" class="ds-btn">Quitar filtros</button></div>' : '') +
+        body +
+      '</section>'
     );
   }
 
@@ -32165,77 +31919,115 @@
     var resolved = resolveDeps(deps);
     var esc = resolved.Fmt.escapeHtml;
     var Finance = resolved.Finance;
-
     if (!Finance) {
       return '<section class="p-6 text-sm ds-ink3">Módulo Finanzas no disponible.</section>';
     }
-
     var todayIso = (resolved.todayIso && Finance.isValidIsoDate(resolved.todayIso))
       ? resolved.todayIso.trim()
       : Finance.toLocalIsoDate(new Date());
-    var todayMonth = todayIso.slice(0, 7);
     var finState = Finance.sanitizeFinanceState(st.finance);
-    var viewMonth = finState.viewMonth || todayMonth;
-    var isCurrentMonth = viewMonth === todayMonth;
-
+    var viewMonth = finState.viewMonth || todayIso.slice(0, 7);
+    var finUi = resolved.finUi;
+    var view = currentView(finUi);
     var allCategories = Finance.getCategories(finState);
     var catMap = {};
-    for (var i = 0; i < allCategories.length; i++) {
-      catMap[allCategories[i].id] = allCategories[i];
+    allCategories.forEach(function (c) { catMap[c.id] = c; });
+
+    var body;
+    if (view === 'pockets') {
+      body = renderPocketsView(finState, finUi, todayIso, Finance, esc);
+    } else if (view === 'movimientos') {
+      body = renderTransactionsView(Finance.listTransactions(finState, {
+        month: viewMonth,
+        type: finUi.filterType,
+        categoryId: finUi.filterCategory,
+        pocketId: finUi.filterPocket,
+        search: finUi.search
+      }), allCategories, catMap, finState, finUi, Finance, esc);
+    } else {
+      var summary = Finance.getMonthSummary(finState, viewMonth, todayIso);
+      var pocketMap = {};
+      finState.pockets.list.forEach(function (p) { pocketMap[p.id] = p; });
+      body = '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">' +
+        '<div class="space-y-4 min-w-0">' + renderFreeCard(summary, viewMonth, todayIso, Finance, esc) + renderPendingRecurring(summary.pendingRecurring, viewMonth, todayIso, catMap, Finance, esc) + '</div>' +
+        '<div class="space-y-4 min-w-0">' + renderCategoriesCard(summary, pocketMap, Finance, esc) + renderTrendCard(Finance.getMonthlyTrend(finState, viewMonth, 12), Finance, esc) + '</div>' +
+      '</div>';
     }
 
-    var summary = Finance.getMonthSummary(finState, viewMonth, todayIso);
-    var trend = Finance.getMonthlyTrend(finState, viewMonth, 12);
-    var finUi = resolved.finUi;
-
-    var txList = Finance.listTransactions(finState, {
-      month: viewMonth,
-      type: (finUi.filterType === 'gasto' || finUi.filterType === 'ingreso') ? finUi.filterType : undefined,
-      categoryId: (typeof finUi.filterCategory === 'string' && finUi.filterCategory !== 'all') ? finUi.filterCategory : undefined,
-      pocketId: (typeof finUi.filterPocket === 'string' && finUi.filterPocket !== 'all') ? finUi.filterPocket : undefined,
-      search: typeof finUi.search === 'string' ? finUi.search : ''
-    });
-
     return (
-      '<section class="space-y-4 animate-fade-in" aria-label="Finanzas personales">' +
-        '<div class="ds-band p-4 sm:p-5 space-y-3.5">' +
-          '<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">' +
-            '<div class="min-w-0">' +
-              '<h2 class="ds-h m-0">Finanzas · ' + esc(formatMonthLabelES(viewMonth)) + '</h2>' +
-              '<p class="ds-meta m-0 mt-1">Control mensual de ingresos, gastos, presupuestos, recurrentes y tendencia anual.</p>' +
-            '</div>' +
-            '<div class="flex flex-wrap items-center gap-1.5">' +
-              '<button type="button" data-testid="btn-fin-month-prev" data-action="fin-month-prev" class="ds-btn">← Anterior</button>' +
-              '<button type="button" data-testid="btn-fin-month-today" data-action="fin-month-today" class="ds-btn">Hoy</button>' +
-              '<button type="button" data-testid="btn-fin-month-next" data-action="fin-month-next" class="ds-btn">Siguiente →</button>' +
-            '</div>' +
-          '</div>' +
-          '<div class="flex flex-wrap items-center gap-2 pt-3 ds-rule-t">' +
-            '<button type="button" data-testid="btn-fin-new" data-action="fin-new" class="ds-btn ds-btn-accent">Nuevo movimiento</button>' +
-            '<button type="button" data-testid="btn-fin-budgets" data-action="fin-open-budgets" class="ds-btn">Presupuestos</button>' +
-            '<button type="button" data-testid="btn-fin-new-category" data-action="fin-new-category" class="ds-btn">Nueva categoría</button>' +
-            '<button type="button" data-testid="btn-fin-copy-csv" data-action="fin-copy-csv" class="ds-btn ml-auto">Copiar CSV del mes</button>' +
-          '</div>' +
-        '</div>' +
-        renderPocketsSection(finState, finUi, Finance, esc) +
-        renderKpiStrip(summary, isCurrentMonth, Finance, esc) +
-        renderPendingRecurringBanner(summary.pendingRecurring, catMap, Finance, esc) +
-        '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
-          renderCategoryBarsCard(summary.byCategory, summary.expense, Finance, esc) +
-          renderBudgetsCard(summary.byCategory, Finance, esc) +
-        '</div>' +
-        renderTrendCard(trend, Finance, esc) +
-        renderTransactionsSection(txList, allCategories, catMap, finState, finUi, Finance, esc) +
-      '</section>'
+      '<div data-testid="fin-root" class="space-y-4 pb-20" aria-label="Finanzas personales">' +
+        renderFinHeader(view, viewMonth, viewMonth === todayIso.slice(0, 7), esc) +
+        body +
+        '<button type="button" data-testid="btn-fin-new" data-action="fin-new" class="ds-btn ds-btn-accent fin-fab">+ Apuntar</button>' +
+      '</div>'
     );
+  }
+
+  // Categorías más usadas primero (últimos 90 días), con la elegida siempre a la vista.
+  function rankCategories(finState, type, Finance) {
+    var cats = Finance.getCategories(finState, type);
+    var since = new Date();
+    since.setDate(since.getDate() - 90);
+    var from = Finance.toLocalIsoDate(since);
+    var uses = {};
+    finState.transactions.forEach(function (tx) {
+      if (tx.date >= from) uses[tx.categoryId] = (uses[tx.categoryId] || 0) + 1;
+    });
+    return cats.map(function (c, i) { return { c: c, i: i, n: uses[c.id] || 0 }; })
+      .sort(function (a, b) { return b.n - a.n || a.i - b.i; })
+      .map(function (x) { return x.c; });
+  }
+
+  function renderQuickBody(m, finState, Finance, esc) {
+    var type = m.type === 'ingreso' ? 'ingreso' : 'gasto';
+    var ranked = rankCategories(finState, type, Finance);
+    var shown = (m.allCats || ranked.length <= 6) ? ranked : ranked.slice(0, 5);
+    if (m.categoryId && !shown.some(function (c) { return c.id === m.categoryId; })) {
+      shown = shown.concat(ranked.filter(function (c) { return c.id === m.categoryId; }));
+    }
+    var chip = function (field, value, label, on) {
+      return '<button type="button" data-testid="fin-chip" data-action="fin-quick-set" data-field="' + field + '" data-value="' + esc(value) + '" aria-pressed="' + on + '" class="ds-btn shrink-0" style="padding:0 11px">' + esc(label) + '</button>';
+    };
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'del'].map(function (k) {
+      return '<button type="button" data-testid="fin-key-' + (k === ',' ? 'coma' : k) + '" data-action="fin-key" data-key="' + k + '"' + (k === 'del' ? ' aria-label="Borrar cifra"' : '') + ' class="ds-btn ds-num text-lg font-bold">' + (k === 'del' ? '⌫' : k) + '</button>';
+    }).join('');
+    return (
+      '<div class="space-y-3">' +
+        '<div class="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de movimiento">' +
+          '<button type="button" data-testid="fin-modal-type-gasto" data-action="fin-modal-type" data-type="gasto" aria-pressed="' + (type === 'gasto') + '" class="ds-btn">Gasto</button>' +
+          '<button type="button" data-testid="fin-modal-type-ingreso" data-action="fin-modal-type" data-type="ingreso" aria-pressed="' + (type === 'ingreso') + '" class="ds-btn">Ingreso</button>' +
+        '</div>' +
+        '<label for="fin-amount-input" class="flex items-baseline justify-center gap-2">' +
+          '<span class="sr-only">Importe en euros</span>' +
+          '<input id="fin-amount-input" type="text" inputmode="none" autocomplete="off" data-testid="fin-amount-input" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="0" class="ds-num font-bold ds-ink text-right bg-transparent border-0 p-0 min-w-0" style="font-size:40px;line-height:1.2;width:58%;outline:none" />' +
+          '<span class="ds-num text-3xl font-bold ds-ink2" style="width:34%">€</span>' +
+        '</label>' +
+        '<input id="fin-note-input" type="text" maxlength="200" data-testid="fin-note-input" data-action="fin-field" data-field="note" value="' + esc(m.note || '') + '" placeholder="Concepto" aria-label="Concepto" class="' + FIN_INPUT_CLS + ' min-h-[44px]" />' +
+        '<div class="flex flex-wrap gap-1.5" role="group" aria-label="Categoría">' +
+          shown.map(function (c) { return chip('categoryId', c.id, c.label, c.id === m.categoryId); }).join('') +
+          (shown.length < ranked.length ? '<button type="button" data-testid="fin-chip-more" data-action="fin-quick-all-cats" class="ds-btn" style="padding:0 11px">Más…</button>' : '') +
+        '</div>' +
+        (finState.pockets.list.length
+          ? '<div class="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Pocket">' +
+              chip('pocketId', '', 'Sin pocket', !m.pocketId) +
+              finState.pockets.list.map(function (p) { return chip('pocketId', p.id, p.label, p.id === m.pocketId); }).join('') +
+            '</div>'
+          : '') +
+        '<div class="grid grid-cols-3 gap-1.5" role="group" aria-label="Teclado">' + keys + '</div>' +
+      '</div>'
+    );
+  }
+
+  function deleteButton(action, attrs) {
+    return '<button type="button" data-testid="btn-fin-modal-delete" data-action="' + action + '"' + (attrs || '') + ' class="ds-btn ds-btn-crit mr-auto">Borrar</button>';
   }
 
   function renderTxModalBody(modalState, finState, Finance, esc) {
     var txType = modalState.type === 'ingreso' ? 'ingreso' : 'gasto';
     var cats = Finance.getCategories(finState, txType);
-    var selectedCat = modalState.categoryId || (cats[0] ? cats[0].id : '');
+    var selectedCat = modalState.categoryId || '';
 
-    var catOptions = '';
+    var catOptions = selectedCat ? '' : '<option value="" selected>Elige una categoría</option>';
     for (var i = 0; i < cats.length; i++) {
       catOptions += '<option value="' + esc(cats[i].id) + '"' + (selectedCat === cats[i].id ? ' selected' : '') + '>' + esc(cats[i].label) + '</option>';
     }
@@ -32291,14 +32083,20 @@
         pocketFieldHtml +
 
         '<label for="fin-note-input" class="block">' +
-          '<span class="block ds-label mb-1">Nota (opcional)</span>' +
+          '<span class="block ds-label mb-1">Concepto</span>' +
           '<input id="fin-note-input" type="text" maxlength="200" data-testid="fin-note-input" data-action="fin-field" data-field="note" value="' + esc(modalState.note || '') + '" placeholder="Ej.: Compra semanal supermercado" class="w-full px-3 py-2 text-sm ds-ink bg-white border border-slate-300 rounded-[3px]" />' +
         '</label>' +
 
         '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
           '<input type="checkbox" data-testid="fin-recurring-checkbox" data-action="fin-field" data-field="recurring" class="w-4 h-4 rounded-[2px]"' + (modalState.recurring ? ' checked' : '') + ' />' +
-          '<span class="text-xs sm:text-sm font-medium ds-ink2">Repetir cada mes (plantilla recurrente)</span>' +
+          '<span class="text-sm font-medium ds-ink2">Repetir cada mes</span>' +
         '</label>' +
+        (txType === 'gasto' && !modalState.recurring
+          ? '<label class="flex items-center gap-2.5 p-3 ds-band2 cursor-pointer">' +
+              '<input type="checkbox" data-testid="fin-oneoff-checkbox" data-action="fin-field" data-field="oneOff" class="w-4 h-4 shrink-0 rounded-[2px]"' + (modalState.oneOff ? ' checked' : '') + ' />' +
+              '<span class="text-sm font-medium ds-ink2">Gasto puntual<span class="block ds-meta">La previsión no contará con que se repita</span></span>' +
+            '</label>'
+          : '') +
       '</div>'
     );
   }
@@ -32330,6 +32128,10 @@
           '<input id="fin-pocket-initial" type="text" inputmode="decimal" data-testid="fin-pocket-initial" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="0,00" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
           (m.pocketId ? '<p class="ds-meta m-0 mt-1">Si la cambias, la cantidad actual varía en la misma medida.</p>' : '') +
         '</label>' +
+        '<label for="fin-pocket-goal" class="block">' +
+          '<span class="block ds-label mb-1">Meta (€, opcional)</span>' +
+          '<input id="fin-pocket-goal" type="text" inputmode="decimal" data-testid="fin-pocket-goal-input" data-action="fin-field" data-field="goal" value="' + esc(m.goal || '') + '" placeholder="Sin meta" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
+        '</label>' +
         (m.confirmDelete
           ? '<div data-testid="fin-pocket-delete-confirm" class="ds-msg ds-msg-crit">' +
               '<p class="m-0">¿Eliminar «' + esc(m.originalLabel) + '»? Se borran el pocket y sus aportaciones. Sus gastos siguen en los movimientos del mes, sin pocket.</p>' +
@@ -32348,11 +32150,15 @@
       '<div class="space-y-4">' +
         '<label for="fin-pocket-move-note" class="block">' +
           '<span class="block ds-label mb-1">Concepto</span>' +
-          '<input id="fin-pocket-move-note" type="text" maxlength="200" data-testid="fin-pocket-move-note" data-action="fin-field" data-field="note" value="' + esc(m.note || '') + '" placeholder="' + (m.moveKind === 'gasto' ? 'Ej.: Billetes de avión' : 'Ej.: Ahorro de enero') + '" class="' + FIN_INPUT_CLS + '" />' +
+          '<input id="fin-pocket-move-note" type="text" maxlength="200" data-testid="fin-pocket-move-note" data-action="fin-field" data-field="note" value="' + esc(m.note || '') + '" placeholder="Ej.: Ahorro de enero" class="' + FIN_INPUT_CLS + '" />' +
         '</label>' +
         '<label for="fin-pocket-move-amount" class="block">' +
           '<span class="block ds-label mb-1">Cantidad (€)</span>' +
           '<input id="fin-pocket-move-amount" type="text" inputmode="decimal" data-testid="fin-pocket-move-amount" data-action="fin-field" data-field="amount" value="' + esc(m.amount || '') + '" placeholder="Ej.: 42,50" class="' + FIN_INPUT_CLS + ' ds-num font-bold" />' +
+        '</label>' +
+        '<label for="fin-pocket-move-date" class="block">' +
+          '<span class="block ds-label mb-1">Fecha</span>' +
+          '<input id="fin-pocket-move-date" type="date" data-testid="fin-pocket-move-date" data-action="fin-field" data-field="date" value="' + esc(m.date || '') + '" class="' + FIN_INPUT_CLS + ' ds-num" />' +
         '</label>' +
       '</div>'
     );
@@ -32561,12 +32367,19 @@
       }
     } else if (kind === 'pocket-move') {
       var mvPocket = finState.pockets.list.filter(function (p) { return p.id === modalState.pocketId; })[0];
-      title = (modalState.moveKind === 'gasto' ? 'Gasto de ' : 'Aportación a ') + (mvPocket ? mvPocket.label : 'pocket');
+      title = 'Aportación a ' + (mvPocket ? mvPocket.label : 'pocket');
       saveAction = 'fin-save-pocket-move';
       saveLabel = 'Guardar';
+      if (modalState.moveId) extraFooterHtml = deleteButton('fin-pocket-entry-delete', ' data-entry-source="move" data-entry-id="' + esc(modalState.moveId) + '"');
       bodyHtml = renderPocketMoveBody(modalState, esc);
+    } else if (kind === 'quick') {
+      title = 'Apuntar';
+      saveLabel = 'Guardar';
+      extraFooterHtml = '<button type="button" data-testid="btn-fin-more-details" data-action="fin-more-details" class="ds-btn mr-auto" style="border-color:transparent;padding:0 4px">Más detalles</button>';
+      bodyHtml = renderQuickBody(modalState, finState, Finance, esc);
     } else if (kind === 'pocket-transfer') {
-      title = 'Mover dinero entre pockets';
+      title = modalState.transferId ? 'Editar traspaso' : 'Mover dinero entre pockets';
+      if (modalState.transferId) extraFooterHtml = deleteButton('fin-pocket-entry-delete', ' data-entry-source="transfer" data-entry-id="' + esc(modalState.transferId) + '"');
       saveAction = 'fin-save-pocket-transfer';
       saveLabel = 'Guardar transferencia';
       bodyHtml = renderPocketTransferModalBody(modalState, finState, esc);
@@ -32574,6 +32387,7 @@
       title = modalState.txId ? 'Editar movimiento' : 'Nuevo movimiento';
       saveAction = 'fin-save-tx';
       saveLabel = modalState.txId ? 'Guardar cambios' : 'Guardar movimiento';
+      if (modalState.txId) extraFooterHtml = deleteButton('fin-confirm-delete', ' data-tx-id="' + esc(modalState.txId) + '"');
       bodyHtml = renderTxModalBody(modalState, finState, Finance, esc);
     }
 
@@ -32651,23 +32465,68 @@
       return true;
     }
 
+    if (action === 'fin-view') {
+      fui.view = getAttr(el, 'view', 'data-view');
+      if (typeof ctx.render === 'function') ctx.render();
+      return true;
+    }
+
+    if (action === 'fin-open-category') {
+      fui.view = 'movimientos';
+      fui.filterType = 'gasto';
+      fui.filterCategory = getAttr(el, 'categoryId', 'data-category-id');
+      fui.filterPocket = 'none'; // el resumen por categoría no incluye los gastos de pockets
+      fui.search = '';
+      if (typeof ctx.render === 'function') ctx.render();
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+      return true;
+    }
+
+    if (action === 'fin-toggle-filters') {
+      fui.showFilters = !fui.showFilters;
+      if (typeof ctx.render === 'function') ctx.render();
+      return true;
+    }
+
     if (action === 'fin-new') {
-      var defaultDate = (viewMonth === todayMonth) ? todayIso : (viewMonth + '-01');
-      var gastoCats = Finance.getCategories(finState, 'gasto');
-      fui.confirmDeleteId = null;
+      // Desde un pocket se apunta con fecha de hoy; en otra vista, en el mes que se está mirando.
+      var newPocket = getAttr(el, 'pocketId', 'data-pocket-id');
       fui.modal = {
         open: true,
-        kind: 'tx',
+        kind: 'quick',
         txId: null,
         type: 'gasto',
         amount: '',
-        date: defaultDate,
-        categoryId: gastoCats[0] ? gastoCats[0].id : 'otros_gastos',
-        pocketId: '',
+        date: (currentView(fui) === 'pockets' || viewMonth === todayMonth) ? todayIso : (viewMonth + '-01'),
+        categoryId: '',
+        pocketId: newPocket,
         note: '',
         recurring: false,
+        oneOff: false,
         error: ''
       };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      var amountEl = typeof document !== 'undefined' && document.getElementById('fin-amount-input');
+      if (amountEl) amountEl.focus({ preventScroll: true });
+      return true;
+    }
+
+    if (action === 'fin-key' || action === 'fin-quick-set' || action === 'fin-quick-all-cats' || action === 'fin-more-details') {
+      var qm = fui.modal;
+      if (!qm || !qm.open || qm.kind !== 'quick') return true;
+      if (action === 'fin-key') {
+        var key = getAttr(el, 'key', 'data-key');
+        var cur = qm.amount || '';
+        var nextAmount = key === 'del' ? cur.slice(0, -1) : (key === ',' && !cur ? '0,' : (cur === '0' && key !== ',' ? key : cur + key));
+        if (key === 'del' || /^\d{1,7}(,\d{0,2})?$/.test(nextAmount)) qm.amount = nextAmount;
+      } else if (action === 'fin-quick-set') {
+        qm[getAttr(el, 'field', 'data-field') === 'pocketId' ? 'pocketId' : 'categoryId'] = getAttr(el, 'value', 'data-value');
+      } else if (action === 'fin-quick-all-cats') {
+        qm.allCats = true;
+      } else {
+        qm.kind = 'tx';
+      }
+      qm.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
       return true;
     }
@@ -32682,7 +32541,6 @@
         }
       }
       if (!existingTx) return true;
-      fui.confirmDeleteId = null;
       fui.modal = {
         open: true,
         kind: 'tx',
@@ -32694,6 +32552,8 @@
         pocketId: existingTx.pocketId || '',
         note: existingTx.note || '',
         recurring: Boolean(existingTx.recurring),
+        recurringFrom: existingTx.recurringFrom,
+        oneOff: Boolean(existingTx.oneOff),
         error: ''
       };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -32731,13 +32591,14 @@
     }
 
     if (action === 'fin-modal-type') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'tx') return true;
+      if (!fui.modal || !fui.modal.open || (fui.modal.kind !== 'tx' && fui.modal.kind !== 'quick')) return true;
       var newType = getAttr(el, 'type', 'data-type') === 'ingreso' ? 'ingreso' : 'gasto';
       fui.modal.type = newType;
       var validCats = Finance.getCategories(finState, newType);
       var stillValid = validCats.some(function (c) { return c.id === fui.modal.categoryId; });
       if (!stillValid) {
-        fui.modal.categoryId = validCats[0] ? validCats[0].id : (newType === 'ingreso' ? 'otros_ingresos' : 'otros_gastos');
+        fui.modal.categoryId = '';
+        fui.modal.allCats = false;
       }
       fui.modal.error = '';
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -32762,11 +32623,17 @@
     }
 
     if (action === 'fin-save-tx') {
-      if (!fui.modal || !fui.modal.open || fui.modal.kind !== 'tx') return true;
+      if (!fui.modal || !fui.modal.open || (fui.modal.kind !== 'tx' && fui.modal.kind !== 'quick')) return true;
       var m = fui.modal;
       var amountCents = Finance.parseAmountToCents(m.amount);
       if (amountCents === null) {
         m.error = 'Introduce un importe válido mayor que cero (p. ej. 42,50).';
+        if (typeof ctx.renderModals === 'function') ctx.renderModals();
+        return true;
+      }
+
+      if (!m.categoryId) {
+        m.error = 'Elige una categoría.';
         if (typeof ctx.renderModals === 'function') ctx.renderModals();
         return true;
       }
@@ -32781,7 +32648,9 @@
           categoryId: m.categoryId,
           pocketId: m.pocketId ? m.pocketId : null,
           note: m.note,
-          recurring: Boolean(m.recurring)
+          recurring: Boolean(m.recurring),
+          recurringFrom: m.recurringFrom,
+          oneOff: Boolean(m.oneOff)
         }, getNowIso(ctx));
       } catch (err) {
         m.error = (err && err.message) ? String(err.message) : 'No se pudo guardar el movimiento.';
@@ -32869,24 +32738,24 @@
       return true;
     }
 
-    if (action === 'fin-request-delete') {
-      fui.confirmDeleteId = getAttr(el, 'txId', 'data-tx-id') || null;
-      if (typeof ctx.render === 'function') ctx.render();
-      return true;
-    }
-
-    if (action === 'fin-cancel-delete') {
-      fui.confirmDeleteId = null;
-      if (typeof ctx.render === 'function') ctx.render();
-      return true;
-    }
-
-    if (action === 'fin-confirm-delete') {
-      var delTxId = getAttr(el, 'txId', 'data-tx-id') || fui.confirmDeleteId || '';
-      var nextAfterDel = Finance.deleteTransaction(finState, delTxId);
-      fui.confirmDeleteId = null;
+    if (action === 'fin-confirm-delete' || action === 'fin-pocket-entry-delete') {
+      var delIsTx = action === 'fin-confirm-delete';
+      var nextAfterDel = delIsTx
+        ? Finance.deleteTransaction(finState, getAttr(el, 'txId', 'data-tx-id'))
+        : Finance.deletePocketMovement(finState, getAttr(el, 'entrySource', 'data-entry-source'), getAttr(el, 'entryId', 'data-entry-id'));
+      fui.modal = null;
       commitFinanceState(ctx, state, nextAfterDel);
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
       if (typeof ctx.showToast === 'function') ctx.showToast('Movimiento eliminado');
+      return true;
+    }
+
+    if (action === 'fin-apply-all-recurring') {
+      var pendingAll = Finance.getMonthSummary(finState, viewMonth, todayIso).pendingRecurring;
+      var nextAll = finState;
+      pendingAll.forEach(function (tpl) { nextAll = Finance.materializeRecurring(nextAll, tpl.id, viewMonth, getNowIso(ctx)); });
+      commitFinanceState(ctx, state, nextAll);
+      if (typeof ctx.showToast === 'function') ctx.showToast(pendingAll.length === 1 ? 'Recurrente registrado' : pendingAll.length + ' recurrentes registrados');
       return true;
     }
 
@@ -32941,6 +32810,7 @@
         amount: edPocket ? formatSignedCentsInput(edPocket.initialCents) : '',
         icon: edPocket ? edPocket.icon : null,
         colorSlot: edPocket ? edPocket.colorSlot : 1,
+        goal: edPocket && edPocket.goalCents ? formatCentsInput(edPocket.goalCents) : '',
         confirmDelete: false,
         error: ''
       };
@@ -32963,9 +32833,34 @@
         open: true,
         kind: 'pocket-move',
         pocketId: getAttr(el, 'pocketId', 'data-pocket-id'),
-        moveKind: getAttr(el, 'kind', 'data-kind') === 'gasto' ? 'gasto' : 'aportacion',
+        moveId: '',
         amount: '',
+        date: todayIso,
         note: '',
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-pocket-entry-edit') {
+      var enSource = getAttr(el, 'entrySource', 'data-entry-source');
+      var enId = getAttr(el, 'entryId', 'data-entry-id');
+      if (enSource === 'tx') return handleAction('fin-edit', { dataset: { txId: enId } }, ctx);
+      var enList = enSource === 'transfer' ? finState.pockets.transfers : finState.pockets.moves;
+      var rec = enList.filter(function (r) { return r.id === enId; })[0];
+      if (!rec) return true;
+      fui.modal = {
+        open: true,
+        kind: enSource === 'transfer' ? 'pocket-transfer' : 'pocket-move',
+        transferId: enSource === 'transfer' ? rec.id : '',
+        moveId: enSource === 'transfer' ? '' : rec.id,
+        pocketId: rec.pocketId,
+        fromPocketId: rec.fromPocketId,
+        toPocketId: rec.toPocketId,
+        amount: formatCentsInput(Math.abs(rec.amountCents)),
+        date: rec.date,
+        note: rec.note,
         error: ''
       };
       if (typeof ctx.renderModals === 'function') ctx.renderModals();
@@ -32985,17 +32880,19 @@
         } else if (action === 'fin-save-pocket') {
           var initCents = parseSignedEurosToCents(pm.amount, Finance);
           if (initCents === null) throw new Error('Introduce una cantidad válida (p. ej. 150 o 42,50).');
-          nextPk = Finance.savePocket(finState, { id: pm.pocketId, label: pm.label, initialCents: initCents, icon: pm.icon });
+          var goalCents = String(pm.goal || '').trim() ? Finance.parseAmountToCents(pm.goal) : null;
+          if (goalCents === null && String(pm.goal || '').trim()) throw new Error('La meta no es válida. Déjala vacía si no quieres ponerla.');
+          nextPk = Finance.savePocket(finState, { id: pm.pocketId, label: pm.label, initialCents: initCents, icon: pm.icon, goalCents: goalCents });
           pkToast = pm.pocketId ? 'Pocket guardado' : 'Pocket creado';
         } else {
-          nextPk = Finance.addPocketMovement(finState, {
+          nextPk = Finance.savePocketContribution(finState, {
+            id: pm.moveId,
             pocketId: pm.pocketId,
-            kind: pm.moveKind,
             amountCents: Finance.parseAmountToCents(pm.amount),
             note: pm.note,
-            date: todayIso
+            date: pm.date
           }, getNowIso(ctx));
-          pkToast = pm.moveKind === 'gasto' ? 'Gasto guardado' : 'Aportación guardada';
+          pkToast = 'Aportación guardada';
         }
       } catch (err) {
         pm.error = (err && err.message) ? String(err.message) : 'No se pudo guardar.';
@@ -33013,29 +32910,14 @@
       var togId = getAttr(el, 'pocketId', 'data-pocket-id');
       if (!fui.openPockets || typeof fui.openPockets !== 'object') fui.openPockets = {};
       fui.openPockets[togId] = !fui.openPockets[togId];
-      fui.confirmPocketEntry = null;
       if (typeof ctx.render === 'function') ctx.render();
-      return true;
-    }
-
-    if (action === 'fin-pocket-entry-ask-delete' || action === 'fin-pocket-entry-cancel-delete') {
-      fui.confirmPocketEntry = action === 'fin-pocket-entry-ask-delete' ? getAttr(el, 'entryKey', 'data-entry-key') : null;
-      if (typeof ctx.render === 'function') ctx.render();
-      return true;
-    }
-
-    if (action === 'fin-pocket-entry-delete') {
-      fui.confirmPocketEntry = null;
-      commitFinanceState(ctx, state, Finance.deletePocketMovement(finState, getAttr(el, 'entrySource', 'data-entry-source'), getAttr(el, 'entryId', 'data-entry-id')));
-      if (typeof ctx.showToast === 'function') ctx.showToast('Movimiento eliminado');
       return true;
     }
 
     if (action === 'fin-open-pocket-transfer') {
       var trList = Array.isArray(finState.pockets.list) ? finState.pockets.list : [];
       if (trList.length < 2) return true;
-      var trDefaultDate = (viewMonth === todayMonth) ? todayIso : (viewMonth + '-01');
-      fui.confirmDeleteId = null;
+      var trDefaultDate = todayIso;
       fui.modal = {
         open: true,
         kind: 'pocket-transfer',
@@ -33062,6 +32944,7 @@
       var nextAfterTr;
       try {
         nextAfterTr = Finance.upsertPocketTransfer(finState, {
+          id: mt.transferId || undefined,
           date: mt.date,
           fromPocketId: mt.fromPocketId,
           toPocketId: mt.toPocketId,
@@ -33110,11 +32993,11 @@
     }
 
     var field = getAttr(el, 'field', 'data-field');
-    if (field === 'recurring') {
-      fui.modal.recurring = Boolean(el.checked);
+    if (field === 'recurring' || field === 'oneOff') {
+      fui.modal[field] = Boolean(el.checked);
       fui.modal.error = '';
     } else if (
-      field === 'amount' || field === 'date' || field === 'categoryId' ||
+      field === 'amount' || field === 'goal' || field === 'date' || field === 'categoryId' ||
       field === 'note' || field === 'label' || field === 'type' ||
       field === 'pocketId' ||
       field === 'fromPocketId' || field === 'toPocketId'
@@ -33164,7 +33047,10 @@
     }
 
     if (action === 'fin-field' || action === 'fin-budget-field') {
-      return applyModalField(el, ctx);
+      applyModalField(el, ctx);
+      // «Repetir cada mes» oculta o muestra «Gasto puntual».
+      if (getAttr(el, 'field', 'data-field') === 'recurring' && typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
     }
 
     if (action === 'fin-filter-type') {
@@ -38352,7 +38238,7 @@
     }
 
     // ---- v2.2 (A13): borrar con confirmación + «Deshacer» animado ----
-    var UNDOABLE_DELETES = { 'confirm-delete-dish': true, 'food-confirm-delete': true, 'fin-confirm-delete': true };
+    var UNDOABLE_DELETES = { 'confirm-delete-dish': true, 'food-confirm-delete': true, 'fin-confirm-delete': true, 'fin-pocket-entry-delete': true, 'fin-pocket-delete': true };
     var undoPending = null; // { snap, key } desde el clic de borrado hasta su aviso
     var undoArmed = null;   // { snap, key } mientras el aviso ofrece «Deshacer»
     var undoCollapsing = false;
@@ -42091,6 +41977,7 @@
           handleResolverAction(action, btn);
           return;
         }
+        if (action.indexOf('fin-') === 0 && UNDOABLE_DELETES[action] && beginUndoableDelete(btn)) return;
         if (routeFeatureEvent('click', btn, action)) return;
 
         // Account & Cloud Modal clicks
