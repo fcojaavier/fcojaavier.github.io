@@ -20055,6 +20055,7 @@
   const MAX_ID_LEN = 120;
   const MAX_POCKETS = 24;
   const POCKETS_VERSION = 2;
+  const FINANCE_SCHEMA = 1; // lo comprueba CloudMerge: las versiones anteriores a v2.8 no lo guardan
   const MAX_POCKET_MOVES = 10000;
   const MAX_POCKET_ICON_CHARS = 60000;
   const POCKET_ICON_REGEX = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
@@ -20310,6 +20311,7 @@
 
   function createDefaultFinanceState() {
     return {
+      schema: FINANCE_SCHEMA,
       transactions: [],
       budgets: {},
       customCategories: [],
@@ -20686,6 +20688,7 @@
     }
 
     return {
+      schema: FINANCE_SCHEMA,
       transactions: trimmedTransactions,
       budgets: budgets,
       customCategories: customCategories,
@@ -21920,6 +21923,166 @@
 
 </script>
   <script>
+/* src/core/cloudMerge.js */
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else if (root && typeof root === 'object') {
+    root.EIPCS = root.EIPCS || {};
+    root.EIPCS.CloudMerge = api;
+  }
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
+  'use strict';
+
+  // Fusión a tres bandas del estado: base (última versión común), local y nube.
+  // Lo que solo cambió en un lado se conserva; si ambos cambiaron el mismo dato, gana el más reciente.
+
+  // Preferencias de pantalla: son de cada dispositivo y no cuentan como datos.
+  const VIEW_KEYS = new Set(['version', 'updatedAt', 'activeTab', 'semanalSubView', 'selectedDayId', 'dayFilter', 'chartMode',
+    'shopSearch', 'shopSection', 'shopStatus', 'activeSuggestionsOpen', 'suggestionOffsets', 'catalogFilter', 'progressChartMetric']);
+
+  function isObj(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function equal(a, b) {
+    if (a === b) return true;
+    if (Array.isArray(a)) {
+      return Array.isArray(b) && a.length === b.length && a.every(function (x, i) { return equal(x, b[i]); });
+    }
+    if (!isObj(a) || !isObj(b)) return false;
+    const keys = new Set(Object.keys(a).concat(Object.keys(b)));
+    for (const k of keys) {
+      if (!equal(a[k], b[k])) return false;
+    }
+    return true;
+  }
+
+  function hasIds(list) {
+    return list.every(function (x) { return isObj(x) && typeof x.id === 'string' && x.id; });
+  }
+
+  function byId(list) {
+    const map = {};
+    (list || []).forEach(function (x) { map[x.id] = x; });
+    return map;
+  }
+
+  function merge3(base, local, remote, preferLocal) {
+    if (equal(local, remote)) return local;
+    if (equal(remote, base)) return local;
+    if (equal(local, base)) return remote;
+    if (isObj(local) && isObj(remote)) {
+      const b = isObj(base) ? base : {};
+      const out = {};
+      new Set(Object.keys(remote).concat(Object.keys(local))).forEach(function (k) {
+        const v = merge3(b[k], local[k], remote[k], preferLocal);
+        if (v !== undefined) out[k] = v;
+      });
+      return out;
+    }
+    if (Array.isArray(local) && Array.isArray(remote)) {
+      const b = Array.isArray(base) ? base : [];
+      if (hasIds(local) && hasIds(remote) && hasIds(b)) {
+        const bm = byId(b);
+        const lm = byId(local);
+        const rm = byId(remote);
+        const first = preferLocal ? local : remote;
+        const second = preferLocal ? remote : local;
+        const ids = new Set(first.concat(second).map(function (x) { return x.id; }));
+        const out = [];
+        ids.forEach(function (id) {
+          const v = merge3(bm[id], lm[id], rm[id], preferLocal);
+          if (v !== undefined) out.push(v);
+        });
+        return out;
+      }
+      const plain = function (x) { return typeof x === 'string' || typeof x === 'number'; };
+      if (local.every(plain) && remote.every(plain)) {
+        return Array.from(new Set(local.concat(remote))).filter(function (x) {
+          const inBase = b.indexOf(x) !== -1;
+          return inBase ? (local.indexOf(x) !== -1 && remote.indexOf(x) !== -1) : true;
+        });
+      }
+    }
+    // Borrado en un lado y editado en el otro: se conserva el dato editado.
+    if (local === undefined) return remote;
+    if (remote === undefined) return local;
+    return preferLocal ? local : remote;
+  }
+
+  function mergeStates(base, local, remote, preferLocal) {
+    const out = {};
+    new Set(Object.keys(local).concat(Object.keys(remote))).forEach(function (k) {
+      out[k] = VIEW_KEYS.has(k) ? local[k] : merge3((base || {})[k], local[k], remote[k], preferLocal);
+    });
+    return out;
+  }
+
+  function sameData(a, b) {
+    if (!a || !b) return false;
+    const keys = new Set(Object.keys(a).concat(Object.keys(b)));
+    for (const k of keys) {
+      if (!VIEW_KEYS.has(k) && !equal(a[k], b[k])) return false;
+    }
+    return true;
+  }
+
+  function financeCount(state) {
+    const f = state && state.finance;
+    if (!f) return 0;
+    return (f.pockets && Array.isArray(f.pockets.list) ? f.pockets.list.length : 0) + (Array.isArray(f.transactions) ? f.transactions.length : 0);
+  }
+
+  // Una pestaña con código anterior a v2.8 borra datos de Finanzas que no conoce al guardar. Si `raw`
+  // viene de una así, se mantienen las finanzas de la base y solo se añaden sus movimientos nuevos.
+  function healLegacyFinance(raw, migrated, base) {
+    if (!base || !financeCount(base) || !raw || !raw.finance || raw.finance.schema) return migrated;
+    const known = byId(base.finance.transactions);
+    const added = migrated.finance.transactions.filter(function (tx) { return !known[tx.id]; });
+    return Object.assign({}, migrated, {
+      finance: Object.assign({}, base.finance, { transactions: base.finance.transactions.concat(added) })
+    });
+  }
+
+  function time(state, fallback) {
+    const t = Date.parse((state && state.updatedAt) || fallback || '');
+    return Number.isFinite(t) ? t : -Infinity;
+  }
+
+  // Sin versión común (primer uso en este dispositivo): gana la más reciente entera, salvo que
+  // sus finanzas estén vacías y las de la otra no.
+  function pickNewest(start, hadLocal, remote, remoteAt) {
+    const localWins = hadLocal && time(start) > time({ updatedAt: remoteAt }, remote.updatedAt);
+    const winner = localWins ? start : remote;
+    const loser = localWins ? remote : start;
+    if (!financeCount(winner) && financeCount(loser)) return Object.assign({}, winner, { finance: loser.finance });
+    return winner;
+  }
+
+  // Resultado de juntar este dispositivo con la nube.
+  // ctx: { base, start, hadLocal, local, remoteRaw, remote, remoteAt }
+  function reconcile(ctx) {
+    const remote = healLegacyFinance(ctx.remoteRaw, ctx.remote, ctx.base);
+    const base = ctx.base || ctx.start;
+    const other = ctx.base ? remote : pickNewest(ctx.start, ctx.hadLocal, remote, ctx.remoteAt);
+    return mergeStates(base, ctx.local, other, time(ctx.local) >= time({ updatedAt: ctx.remoteAt }, remote.updatedAt));
+  }
+
+  return {
+    mergeStates: mergeStates,
+    sameData: sameData,
+    equal: equal,
+    reconcile: reconcile,
+    healLegacyFinance: healLegacyFinance,
+    financeCount: financeCount
+  };
+});
+
+</script>
+  <script>
 /* src/core/cloudAuth.js */
 (function (root, factory) {
   'use strict';
@@ -22734,6 +22897,39 @@
       };
     }
 
+    // Guarda solo si la nube sigue en la versión `expected`; si no, avisa con conflict.
+    async function pushStateIf(stateObj, updatedAt, expected) {
+      const uid = getCurrentUserId();
+      if (!uid) return { ok: false, conflict: false, error: 'Debes iniciar sesión para guardar tus datos en la nube.' };
+      const path = '/rest/v1/user_app_state?user_id=eq.' + encodeURIComponent(uid) +
+        '&updated_at=eq.' + encodeURIComponent(expected) + '&select=updated_at';
+      const res = await authRequest(path, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Prefer: 'return=representation'
+        },
+        body: JSON.stringify({ state: stateObj, updated_at: updatedAt })
+      });
+      if (!res.ok) return { ok: false, conflict: false, error: res.error };
+      const row = Array.isArray(res.data) ? res.data[0] : null;
+      return row ? { ok: true, conflict: false, updatedAt: row.updated_at } : { ok: false, conflict: true, error: null };
+    }
+
+    // Fecha de la última versión en la nube, sin descargarla entera.
+    async function getStateStamp() {
+      const uid = getCurrentUserId();
+      if (!uid) return { ok: false, updatedAt: null, error: 'Debes iniciar sesión para sincronizar tus datos.' };
+      const res = await authRequest('/rest/v1/user_app_state?user_id=eq.' + encodeURIComponent(uid) + '&select=updated_at', {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) return { ok: false, updatedAt: null, error: res.error };
+      const row = Array.isArray(res.data) ? res.data[0] : null;
+      return { ok: true, updatedAt: row ? row.updated_at : null, error: null };
+    }
+
     async function uploadPhoto(photoId, dataUrl) {
       const uid = getCurrentUserId();
       if (!uid) {
@@ -23170,6 +23366,8 @@
       getMyProfile,
       pullState,
       pushState,
+      pushStateIf,
+      getStateStamp,
       uploadPhoto,
       getSignedPhotoUrl,
       deletePhoto,
@@ -31631,6 +31829,7 @@
               '<button type="button" data-testid="btn-fin-budgets" data-action="fin-open-budgets" class="ds-btn">Presupuestos</button>' +
               '<button type="button" data-testid="btn-fin-new-category" data-action="fin-new-category" class="ds-btn">Nueva categoría</button>' +
               '<button type="button" data-testid="btn-fin-copy-csv" data-action="fin-copy-csv" class="ds-btn">Copiar CSV del mes</button>' +
+              '<button type="button" data-testid="btn-fin-backups" data-action="fin-open-backups" class="ds-btn">Copias de seguridad</button>' +
             '</div>' +
           '</details>' +
         '</div>' +
@@ -32148,6 +32347,24 @@
     );
   }
 
+  function renderBackupsBody(m, Finance, esc) {
+    if (!m.items.length) return '<p class="text-sm ds-ink2 m-0">Aún no hay copias en este dispositivo. Se guarda una cada pocas horas de uso y otra antes de traer cambios de otro dispositivo.</p>';
+    return (
+      '<p class="text-sm ds-ink2 m-0">Al restaurar una copia se guarda antes la situación actual, así que puedes volver atrás.</p>' +
+      '<ul class="list-none m-0 p-0 mt-2">' + m.items.map(function (b) {
+        var d = new Date(b.at);
+        return (
+          '<li data-testid="fin-backup" class="py-2.5 ds-rule-b last:border-b-0 flex items-center justify-between gap-3">' +
+            '<span class="min-w-0 text-sm"><strong class="ds-ink">' + esc(formatDayMonth(Finance.toLocalIsoDate(d)) + ', ' + d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })) + '</strong>' +
+              '<span class="block ds-ink2">' + b.pockets + (b.pockets === 1 ? ' pocket · ' : ' pockets · ') + esc(Finance.formatCents(b.total)) + '</span>' +
+              '<span class="block text-xs ds-ink3">' + esc(b.reason) + '</span></span>' +
+            '<button type="button" data-testid="btn-fin-restore" data-action="fin-restore-backup" data-at="' + esc(b.at) + '" class="ds-btn shrink-0">Restaurar</button>' +
+          '</li>'
+        );
+      }).join('') + '</ul>'
+    );
+  }
+
   function deleteButton(action, attrs) {
     return '<button type="button" data-testid="btn-fin-modal-delete" data-action="' + action + '"' + (attrs || '') + ' class="ds-btn ds-btn-crit mr-auto">Borrar</button>';
   }
@@ -32502,6 +32719,9 @@
       saveLabel = 'Guardar';
       if (modalState.moveId) extraFooterHtml = deleteButton('fin-pocket-entry-delete', ' data-entry-source="move" data-entry-id="' + esc(modalState.moveId) + '"');
       bodyHtml = renderPocketMoveBody(modalState, esc);
+    } else if (kind === 'backups') {
+      title = 'Copias de seguridad';
+      bodyHtml = renderBackupsBody(modalState, Finance, esc);
     } else if (kind === 'quick') {
       title = 'Apuntar';
       saveLabel = 'Guardar';
@@ -32539,8 +32759,8 @@
 
           '<div class="flex flex-wrap items-center justify-end gap-2 mt-5 pt-4 ds-rule-t">' +
             extraFooterHtml +
-            '<button type="button" data-testid="btn-fin-cancel" data-action="fin-cancel" class="ds-btn">Cancelar</button>' +
-            '<button type="button" data-testid="btn-fin-save" data-action="' + saveAction + '" class="ds-btn ds-btn-accent">' + esc(saveLabel) + '</button>' +
+            '<button type="button" data-testid="btn-fin-cancel" data-action="fin-cancel" class="ds-btn">' + (kind === 'backups' ? 'Cerrar' : 'Cancelar') + '</button>' +
+            (kind === 'backups' ? '' : '<button type="button" data-testid="btn-fin-save" data-action="' + saveAction + '" class="ds-btn ds-btn-accent">' + esc(saveLabel) + '</button>') +
           '</div>' +
         '</div>' +
       '</div>'
@@ -32943,6 +33163,32 @@
       pendingAll.forEach(function (tpl) { nextAll = Finance.materializeRecurring(nextAll, tpl.id, applyMonth, getNowIso(ctx)); });
       commitFinanceState(ctx, state, nextAll);
       if (typeof ctx.showToast === 'function') ctx.showToast(pendingAll.length === 1 ? 'Recurrente registrado' : pendingAll.length + ' recurrentes registrados');
+      return true;
+    }
+
+    if (action === 'fin-open-backups') {
+      fui.modal = {
+        open: true,
+        kind: 'backups',
+        items: (typeof ctx.getFinanceBackups === 'function' ? ctx.getFinanceBackups() : []).map(function (b) {
+          var views = Finance.getPocketsOverview(b.finance, Finance.toLocalIsoDate(new Date(b.at)));
+          return { at: b.at, reason: b.reason, pockets: views.length, total: views.reduce(function (sum, v) { return sum + v.balanceCents; }, 0) };
+        }),
+        error: ''
+      };
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      return true;
+    }
+
+    if (action === 'fin-restore-backup') {
+      var backupAt = getAttr(el, 'at', 'data-at');
+      var backup = ctx.getFinanceBackups().filter(function (b) { return b.at === backupAt; })[0];
+      if (!backup) return true;
+      ctx.backupFinance('Antes de restaurar una copia');
+      fui.modal = null;
+      commitFinanceState(ctx, state, Finance.sanitizeFinanceState(backup.finance));
+      if (typeof ctx.renderModals === 'function') ctx.renderModals();
+      if (typeof ctx.showToast === 'function') ctx.showToast('Copia restaurada');
       return true;
     }
 
@@ -37369,6 +37615,7 @@
     var ShoppingList = mods.ShoppingList;
     var Progress = mods.Progress;
     var CloudAuth = mods.CloudAuth;
+    var CloudMerge = mods.CloudMerge || (root && root.EIPCS && root.EIPCS.CloudMerge);
     var MediaProcessor = mods.MediaProcessor;
     var Formatters = mods.Formatters;
     var Motion = mods.Motion; // v2.2: null si motion.js no está cargado (las animaciones se omiten)
@@ -37574,6 +37821,8 @@
         renderModals: function () { renderModals(); },
         ui: ui,
         showToast: function (msg) { showToast(msg); },
+        getFinanceBackups: function () { return sync.backups; },
+        backupFinance: function (reason) { backupFinance(sync, state.finance, reason); },
         processImage: function (file) {
           if (MediaProcessor && typeof MediaProcessor.processImageFile === 'function') {
             return MediaProcessor.processImageFile(file);
@@ -38192,36 +38441,236 @@
       badge.innerHTML = '<span class="' + dotCls + '" style="background-color:currentColor" aria-hidden="true"></span>' + label;
     }
 
-    function scheduleCloudPush() {
-      if (!isApprovedCloudUser() || typeof auth.client.pushState !== 'function') return;
-      cancelPendingCloudPush();
-      var snapshotAccountId = auth.activeAccountId;
-      var snapshotGen = authGeneration;
-      auth.syncStatus = 'syncing';
-      updateAccountSyncBadgeInPlace();
+    // -------------------------------------------------------------------------
+    // v2.8: sincronización sin pisar datos.
+    // Solo se escribe en la nube si sigue en la versión que este dispositivo conoce; si otro
+    // dispositivo ha guardado antes, se traen sus cambios y se juntan con los de aquí.
+    // -------------------------------------------------------------------------
+    var MAX_FINANCE_BACKUPS = 30;
+    var BACKUP_EVERY_MS = 6 * 3600 * 1000;
+    var sync = newSyncState('local');
 
+    function newSyncState(account) {
+      return { account: account, base: null, start: null, hadLocal: false, backups: [], running: null, again: false, retry: null };
+    }
+
+    var syncStore = (function () {
+      var dbPromise = null;
+      function open() {
+        if (!dbPromise) {
+          dbPromise = new Promise(function (resolve, reject) {
+            var req = indexedDB.open('eipcs_sync_v1', 1);
+            req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
+          });
+        }
+        return dbPromise;
+      }
+      function run(mode, fn) {
+        return open().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx = db.transaction('kv', mode);
+            var req = fn(tx.objectStore('kv'));
+            tx.oncomplete = function () { resolve(req.result); };
+            tx.onerror = tx.onabort = function () { reject(tx.error); };
+          });
+        });
+      }
+      return {
+        get: function (key) { return hasIndexedDB ? run('readonly', function (s) { return s.get(key); }).catch(function () { return null; }) : Promise.resolve(null); },
+        set: function (key, value) { return hasIndexedDB ? run('readwrite', function (s) { return s.put(value, key); }).catch(function () { return null; }) : Promise.resolve(null); }
+      };
+    })();
+
+    function plainCopy(value) {
+      return JSON.parse(JSON.stringify(value));
+    }
+
+    function snapshotState() {
+      return plainCopy(State.migrateState(state));
+    }
+
+    function syncMarkKey(account) {
+      return 'eipcs_sync_mark_v1::' + account;
+    }
+
+    // La marca une el estado guardado en el dispositivo con la versión de la nube de la que parte.
+    function writeSyncMark(s) {
+      try { localStorage.setItem(syncMarkKey(s.account), (s.base && s.base.ts) || ''); } catch (_err) { /* sin almacenamiento */ }
+    }
+
+    function setSyncBase(s, ts, baseState) {
+      s.base = { ts: ts, state: baseState };
+      return syncStore.set('base::' + s.account, s.base).then(function () { writeSyncMark(s); });
+    }
+
+    function saveLocalState() {
+      var ok = State.saveState(state, undefined, auth.activeAccountId || undefined);
+      if (!ok && !ui.storageWarned) {
+        ui.storageWarned = true;
+        showToast('No queda espacio en este dispositivo: tus cambios dependen de la nube');
+      }
+      return ok;
+    }
+
+    function backupFinance(s, finance, reason) {
+      if (!finance || !CloudMerge.financeCount({ finance: finance })) return;
+      var last = s.backups[0];
+      if (last && CloudMerge.equal(last.finance, finance)) return;
+      s.backups = [{ at: new Date().toISOString(), reason: reason, finance: plainCopy(finance) }].concat(s.backups).slice(0, MAX_FINANCE_BACKUPS);
+      syncStore.set('backups::' + s.account, s.backups);
+    }
+
+    function autoBackupFinance(s) {
+      var last = s.backups[0];
+      if (!last || Date.now() - Date.parse(last.at) > BACKUP_EVERY_MS) backupFinance(s, state.finance, 'Copia automática');
+    }
+
+    function loadBackups(s) {
+      return syncStore.get('backups::' + s.account).then(function (list) {
+        s.backups = Array.isArray(list) ? list : [];
+      });
+    }
+
+    function syncIsCurrent(s, gen) {
+      return s === sync && gen === authGeneration && s.account === auth.activeAccountId;
+    }
+
+    function pullAndMerge(s, gen) {
+      return auth.client.pullState().then(function (res) {
+        if (!syncIsCurrent(s, gen)) return true;
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Sin conexión con la nube.');
+        var local = snapshotState();
+        if (!res.state || typeof res.state !== 'object') {
+          if (!s.hadLocal && CloudMerge.sameData(local, s.start)) return true; // cuenta nueva y vacía
+          return auth.client.pushState(local, local.updatedAt || new Date().toISOString()).then(function (up) {
+            if (!up || !up.ok) throw new Error((up && up.error) || 'No se pudo guardar en la nube.');
+            return setSyncBase(s, up.updatedAt, local).then(function () { return true; });
+          });
+        }
+        var remote = plainCopy(State.migrateState(res.state));
+        var merged = plainCopy(State.migrateState(CloudMerge.reconcile({
+          base: s.base && s.base.state,
+          start: s.start,
+          hadLocal: s.hadLocal,
+          local: local,
+          remoteRaw: res.state,
+          remote: remote,
+          remoteAt: res.updatedAt
+        })));
+        var changedHere = !CloudMerge.sameData(merged, local);
+        if (!CloudMerge.equal(merged.finance, local.finance)) backupFinance(s, local.finance, 'Antes de traer cambios de otro dispositivo');
+        if (!CloudMerge.equal(merged.finance, remote.finance)) backupFinance(s, remote.finance, 'Versión que había en la nube');
+        if (changedHere) {
+          state = preserveRuntimeFields(pruneLoadedState(merged), state);
+          undoArmed = null;
+          state.updatedAt = CloudMerge.sameData(merged, remote) ? (res.updatedAt || new Date().toISOString()) : new Date().toISOString();
+          saveLocalState();
+          if (!auth.blockingGate) {
+            render();
+            hydratePhotosFromStore();
+          }
+        }
+        return setSyncBase(s, res.updatedAt, remote).then(function () {
+          return CloudMerge.sameData(merged, remote);
+        });
+      });
+    }
+
+    // Devuelve true cuando no queda nada pendiente.
+    function syncStep(s, gen, check) {
+      if (!syncIsCurrent(s, gen)) return Promise.resolve(true);
+      if (!s.base || !s.base.ts) return pullAndMerge(s, gen);
+      var local = snapshotState();
+      if (!CloudMerge.sameData(local, s.base.state)) {
+        return auth.client.pushStateIf(local, new Date().toISOString(), s.base.ts).then(function (res) {
+          if (!syncIsCurrent(s, gen)) return true;
+          if (!res || (!res.ok && !res.conflict)) throw new Error((res && res.error) || 'No se pudo guardar en la nube.');
+          if (res.conflict) return pullAndMerge(s, gen);
+          return setSyncBase(s, res.updatedAt, local).then(function () {
+            return CloudMerge.sameData(snapshotState(), local);
+          });
+        });
+      }
+      if (!check) return Promise.resolve(true);
+      return auth.client.getStateStamp().then(function (res) {
+        if (!syncIsCurrent(s, gen)) return true;
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Sin conexión con la nube.');
+        return res.updatedAt === s.base.ts ? true : pullAndMerge(s, gen);
+      });
+    }
+
+    function setSyncStatus(status) {
+      auth.syncStatus = status;
+      if (status === 'synced') auth.lastSyncAt = formatSyncTime();
+      updateAccountSyncBadgeInPlace();
+    }
+
+    // check: además de subir lo pendiente, mira si otro dispositivo ha guardado cambios.
+    function runSync(check) {
+      if (!auth.activeAccountId || !auth.client) return Promise.resolve({ ok: false });
+      var s = sync;
+      var gen = authGeneration;
+      if (s.running) {
+        s.again = true;
+        return s.running;
+      }
+      cancelPendingCloudPush();
+      clearTimeout(s.retry);
+      setSyncStatus('syncing');
+      var tries = 0;
+      var loop = function (withCheck) {
+        s.again = false;
+        return syncStep(s, gen, withCheck).then(function (done) {
+          if ((!done || s.again) && ++tries < 6) return loop(false);
+          if (!done) throw new Error('Otro dispositivo está guardando a la vez.');
+        });
+      };
+      s.running = loop(check).then(function () {
+        s.running = null;
+        if (syncIsCurrent(s, gen)) {
+          setSyncStatus('synced');
+          autoBackupFinance(s);
+        }
+        return { ok: true };
+      }).catch(function (err) {
+        s.running = null;
+        if (syncIsCurrent(s, gen)) {
+          setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
+          s.retry = setTimeout(function () { if (syncIsCurrent(s, gen)) runSync(true); }, 20000);
+        }
+        return { ok: false, error: (err && err.message) || 'No se pudo sincronizar.' };
+      });
+      return s.running;
+    }
+
+    function scheduleCloudPush() {
+      if (!isApprovedCloudUser()) return;
+      cancelPendingCloudPush();
       cloudPushTimer = setTimeout(function () {
         cloudPushTimer = null;
-        if (snapshotGen !== authGeneration || !isApprovedCloudUser() || auth.activeAccountId !== snapshotAccountId) {
-          return;
-        }
-        var payload = typeof State.migrateState === 'function' ? State.migrateState(state) : state;
-        var ts = state.updatedAt || new Date().toISOString();
-        auth.client.pushState(payload, ts).then(function (res) {
-          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
-          if (res && res.ok) {
-            auth.syncStatus = 'synced';
-            auth.lastSyncAt = formatSyncTime();
-          } else {
-            auth.syncStatus = 'error';
-          }
-          updateAccountSyncBadgeInPlace();
-        }).catch(function () {
-          if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
-          auth.syncStatus = 'error';
-          updateAccountSyncBadgeInPlace();
-        });
+        runSync(false);
       }, 450);
+    }
+
+    // Prepara la base común y las copias guardadas de esta cuenta en el dispositivo.
+    function prepareSync(accountId, hadLocal) {
+      var s = sync = newSyncState(accountId);
+      s.hadLocal = hadLocal;
+      s.start = snapshotState();
+      var mark = '';
+      var raw = null;
+      try {
+        mark = localStorage.getItem(syncMarkKey(accountId)) || '';
+        raw = JSON.parse(localStorage.getItem(State.getAccountStorageKey(accountId)) || 'null');
+      } catch (_err) { /* sin almacenamiento */ }
+      return Promise.all([syncStore.get('base::' + accountId), loadBackups(s)]).then(function (got) {
+        var base = got[0];
+        if (s !== sync || !hadLocal || !base || !base.ts || !base.state || base.ts !== mark) return;
+        s.base = { ts: base.ts, state: plainCopy(State.migrateState(base.state)) };
+        state = CloudMerge.healLegacyFinance(raw, state, s.base.state);
+      });
     }
 
     function persist(skipCloudPush) {
@@ -38232,9 +38681,7 @@
         if (undoBtnEl) undoBtnEl.classList.add('hidden');
       }
       state.updatedAt = new Date().toISOString();
-      if (typeof State.saveState === 'function') {
-        State.saveState(state, undefined, auth.activeAccountId || undefined);
-      }
+      saveLocalState();
       if (!skipCloudPush && isApprovedCloudUser()) {
         scheduleCloudPush();
       }
@@ -40265,6 +40712,7 @@
           ? State.mergeSharedDishes(mergedLocal, remoteDishes)
           : mergedLocal;
 
+        var dishesChanged = !CloudMerge.equal(plainCopy(state.customDishes || []), plainCopy(mergedAll));
         state.customDishes = mergedAll;
         syncSharedDishesLocal(mergedAll);
 
@@ -40284,9 +40732,10 @@
           }
         }
 
-        persist();
-        if (!auth.blockingGate) {
-          render();
+        // Abrir la app no es un cambio: solo se guarda si han llegado platos nuevos.
+        if (dishesChanged) {
+          persist();
+          if (!auth.blockingGate) render();
         }
         return { ok: true, dishes: mergedAll };
       }).catch(function () {
@@ -40327,64 +40776,11 @@
         hydrateSharedDishesFromCloud(gen);
       }
 
-      if (!auth.client || typeof auth.client.pullState !== 'function') {
-        auth.syncStatus = 'offline';
-        finishActivation();
-        return;
-      }
-
       auth.syncStatus = 'syncing';
-      auth.client.pullState().then(function (pullRes) {
-        if (gen !== authGeneration) return;
-        if (pullRes && pullRes.ok) {
-          if (pullRes.state && typeof pullRes.state === 'object') {
-            var cloudTs = Date.parse(pullRes.updatedAt || pullRes.state.updatedAt || '');
-            var localTs = Date.parse(localState.updatedAt || '');
-            var shouldUseCloud = !hadLocalData ||
-              !Number.isFinite(localTs) ||
-              (Number.isFinite(cloudTs) && cloudTs >= localTs);
-
-            if (shouldUseCloud) {
-              var migrated = typeof State.migrateState === 'function'
-                ? State.migrateState(pullRes.state)
-                : pullRes.state;
-              if (pullRes.updatedAt && !migrated.updatedAt) {
-                migrated.updatedAt = pullRes.updatedAt;
-              }
-              migrated = pruneLoadedState(migrated);
-              migrated.shopSearch = '';
-              migrated.semanalSubView = 'timeline';
-              state = migrated;
-              if (typeof State.saveState === 'function') {
-                State.saveState(state, undefined, accountId);
-              }
-              auth.syncStatus = 'synced';
-              auth.lastSyncAt = formatSyncTime();
-            } else {
-              // Local partition is strictly newer than cloud -> push local state
-              auth.syncStatus = 'synced';
-              auth.lastSyncAt = formatSyncTime();
-              if (typeof auth.client.pushState === 'function') {
-                auth.client.pushState(state, state.updatedAt || new Date().toISOString());
-              }
-            }
-          } else {
-            // Cloud has no state yet -> push local state if any exists
-            auth.syncStatus = 'synced';
-            auth.lastSyncAt = formatSyncTime();
-            if (hadLocalData && typeof auth.client.pushState === 'function') {
-              auth.client.pushState(state, state.updatedAt || new Date().toISOString());
-            }
-          }
-        } else {
-          auth.syncStatus = 'offline';
-        }
-        finishActivation();
-      }).catch(function () {
-        if (gen !== authGeneration) return;
-        auth.syncStatus = 'offline';
-        finishActivation();
-      });
+      prepareSync(accountId, hadLocalData).then(function () {
+        if (gen !== authGeneration) return null;
+        return runSync(true);
+      }).then(finishActivation, finishActivation);
     }
 
     function checkProfileAndEnter(gen, isRecheck) {
@@ -40481,6 +40877,8 @@
         auth.error = '';
         auth.info = '';
         auth.syncStatus = 'local';
+        sync = newSyncState('local');
+        loadBackups(sync).then(function () { autoBackupFinance(sync); });
         state = mergeLocalSharedDishesIntoState(state);
         renderAuthAndAccountOverlays();
         render();
@@ -40755,31 +41153,17 @@
       auth.syncStatus = 'syncing';
       renderModals();
 
-      state.updatedAt = new Date().toISOString();
-      if (typeof State.saveState === 'function') {
-        State.saveState(state, undefined, snapshotAccountId);
-      }
-      var payload = typeof State.migrateState === 'function' ? State.migrateState(state) : state;
-      auth.client.pushState(payload, state.updatedAt).then(function (res) {
+      runSync(true).then(function (res) {
         if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
         ui.accountModal.syncing = false;
         if (res && res.ok) {
-          auth.syncStatus = 'synced';
-          auth.lastSyncAt = formatSyncTime();
           ui.accountModal.info = 'Datos sincronizados correctamente con la nube.';
           ui.accountModal.error = '';
           hydrateSharedDishesFromCloud(snapshotGen);
         } else {
-          auth.syncStatus = 'error';
           ui.accountModal.error = (res && res.error) || 'No se pudo sincronizar con la nube.';
           ui.accountModal.info = '';
         }
-        renderModals();
-      }).catch(function () {
-        if (snapshotGen !== authGeneration || auth.activeAccountId !== snapshotAccountId) return;
-        ui.accountModal.syncing = false;
-        auth.syncStatus = 'error';
-        ui.accountModal.error = 'Error de conexión al sincronizar.';
         renderModals();
       });
     }
@@ -41315,6 +41699,18 @@
         closeResetModal();
         render();
         showToast('Progreso restablecido correctamente');
+      });
+    }
+
+    // Al volver a la app se traen los cambios de otros dispositivos; al salir se sube lo pendiente.
+    document.addEventListener('visibilitychange', function () {
+      if (!isApprovedCloudUser() || auth.blockingGate) return;
+      if (document.visibilityState === 'visible') runSync(true);
+      else if (cloudPushTimer) runSync(false);
+    });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', function () {
+        if (isApprovedCloudUser() && !auth.blockingGate) runSync(true);
       });
     }
 
