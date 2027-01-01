@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Qué datos guarda EIPCS, dónde están y cómo borrarlos.">
+<title>Privacidad · EIPCS</title>
+<style>
+:root{color-scheme:light dark;--page:#F2EDE3;--band:#FBF8F2;--rule:#DED6C6;--ink:#1C1A17;--ink2:#5C5448;--accent:#4C6B6C;--on:#FBF8F2}
+@media (prefers-color-scheme:dark){:root{--page:#161513;--band:#1E1C19;--rule:#3A362F;--ink:#ECE6DA;--ink2:#B5AC9C;--accent:#8FB3B4;--on:#161513}}
+*{box-sizing:border-box}
+body{margin:0;padding:32px 20px 64px;background:var(--page);color:var(--ink);font:16px/1.6 Archivo,system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:620px;margin:0 auto}
+.mark{display:inline-block;padding:3px 8px;border-radius:3px;background:var(--accent);color:var(--on);font:700 12px/1.5 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em}
+h1{margin:16px 0 8px;font-size:30px;line-height:1.15;letter-spacing:-.01em}
+h2{margin:0 0 8px;font-size:18px;line-height:1.3}
+p,ul{margin:0 0 12px}
+ul{padding-left:20px}
+li{margin-bottom:6px}
+section{margin-top:28px;padding-top:20px;border-top:1px solid var(--rule);scroll-margin-top:12px}
+#borrar{padding:20px;border:1px solid var(--rule);border-radius:8px;background:var(--band)}
+section>:last-child{margin-bottom:0}
+a{color:var(--accent);overflow-wrap:anywhere}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+footer{margin-top:28px;color:var(--ink2);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<span class="mark">EIPCS</span>
+<h1>Privacidad</h1>
+<p>EIPCS es una web personal para organizar comidas, entrenos, diario y finanzas. Solo entran las cuentas que aprueba su administrador. No tiene anuncios ni analítica.</p>
+
+<section>
+<h2>Qué guarda</h2>
+<ul>
+<li><strong>Cuenta:</strong> correo, nombre y lo que apuntas, incluidas las fotos.</li>
+<li><strong>Asistente de WhatsApp:</strong> tu número o identificador de WhatsApp, las horas de las preguntas, tus respuestas y cuándo llegan.</li>
+<li><strong>Google Calendar:</strong> el permiso de acceso. Los eventos se leen y se cambian desde tu navegador; EIPCS no los guarda.</li>
+<li><strong>Platos compartidos:</strong> los ven todas las cuentas aprobadas, con tu nombre visible como autor, o con tu correo si no tienes nombre.</li>
+</ul>
+<p>El administrador ve el correo, el nombre visible, el rol y el estado de cada cuenta, para aprobarla.</p>
+<p>Se conserva mientras exista tu cuenta, salvo algunos registros que se recortan solos. Por ejemplo: de los entrenos y pasos marcados se guardan las últimas 120 fechas; de lo contestado a mano en Hoy, las últimas 150; de la preparación de comidas, las últimas 26 semanas. Las comidas hechas se vacían cada semana, y los identificadores de los mensajes de WhatsApp recibidos, que sirven para no atender dos veces el mismo, se borran a los 7 días.</p>
+</section>
+
+<section>
+<h2>Dónde está</h2>
+<p>En Supabase, el servicio que aloja la base de datos, y en una copia en tu navegador. Los mensajes pasan por WhatsApp, de Meta, que aplica su propia política.</p>
+<p>EIPCS no usa cookies. La copia y la sesión se guardan en el almacenamiento local del navegador (localStorage, y las fotos en IndexedDB).</p>
+</section>
+
+<section>
+<h2>Otros servicios que recibe tu navegador</h2>
+<ul>
+<li><strong>Open Food Facts:</strong> al buscar un alimento o leer un código de barras, recibe lo que buscas o el código.</li>
+<li><strong>Google Fonts y cdn.tailwindcss.com:</strong> la página carga de ahí sus letras y estilos, así que ven tu dirección IP.</li>
+<li><strong>jsDelivr:</strong> solo si subes una foto HEIC (la de los iPhone), para cargar el conversor. También ve tu dirección IP.</li>
+</ul>
+<p>Ninguno recibe tu correo ni los datos de tu cuenta.</p>
+</section>
+
+<section id="borrar">
+<h2>Cómo borrar tus datos</h2>
+<ul>
+<li><strong>WhatsApp:</strong> Cuenta → Asistente de WhatsApp → Desvincular. Borra tu número y tu identificador. Las respuestas y las horas de las preguntas se quedan en tu cuenta.</li>
+<li><strong>Google Calendar:</strong> Diario → Desconectar. Borra el permiso y pide a Google que lo retire. Tus eventos siguen en Google.</li>
+<li><strong>Todo lo demás:</strong> pide el borrado de la cuenta abriendo una <a href="https://github.com/fcojaavier/fcojaavier.github.io/issues">incidencia en GitHub</a>. Se hace a mano e incluye las respuestas de WhatsApp, las fotos y los platos compartidos.</li>
+</ul>
+<p>Las incidencias son públicas: no escribas tu correo, tu teléfono ni otros datos personales. Escribe solo el nombre que aparece arriba en Cuenta; con él, el administrador encuentra tu cuenta en su lista.</p>
+<p>Si no elegiste nombre al registrarte, ese nombre es el principio de tu correo, lo que va antes de la @, y no se puede cambiar desde Cuenta. En ese caso, escribe solo una parte que no lo revele.</p>
+<p>La copia del navegador se borra desde sus ajustes, con los datos de este sitio. Los mensajes de tu chat, desde WhatsApp.</p>
+</section>
+
+<footer>Dudas: la misma página de incidencias. Última actualización: 1 de enero de 2027.</footer>
+</main>
+</body>
+</html>
