@@ -16437,7 +16437,7 @@
    * Pure helper: applies a generated random weekly plan to state.
    */
   function applyRandomPlan(state, randomPlan, options) {
-    const next = cloneState(state);
+    let next = cloneState(state);
     const opts = isPlainObject(options) ? options : {};
     const cleanPlan = sanitizeRandomPlan(randomPlan);
     if (!cleanPlan) {
@@ -16451,6 +16451,11 @@
     next.suggestionOffsets = {};
     if (opts.clearCompleted === true) {
       next.completedMeals = {};
+      // Sin marcas, lo que descontaron esta semana vuelve a la nevera; lo ya comido, el plan nuevo lo descuenta a su manera (C-14).
+      const week = next.completedWeek;
+      Object.keys(next.prep.consumed).forEach(function (ref) {
+        if (week && ref.indexOf(week + ':') === 0) next = restoreStockForMeal(next, ref);
+      });
     }
     if (opts.resetChoices !== false) {
       next.choices = {};
@@ -18905,7 +18910,9 @@
   const MAX_TEXT_LEN = 500;
   const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+  // `manana` y `noche` (v3.0) no tienen pregunta fija: el servidor compone el mensaje con el plan y la agenda.
   const SLOTS = Object.freeze([
+    Object.freeze({ id: 'manana', label: 'Buenos días', kind: 'ia', mealKeys: Object.freeze([]), at: '09:00', on: false, days: null }),
     Object.freeze({ id: 'peso', label: 'Peso', kind: 'peso', mealKeys: Object.freeze([]), at: '10:00', on: true, days: Object.freeze([6]) }),
     Object.freeze({ id: 'desayuno', label: 'Desayuno', kind: 'comida', mealKeys: Object.freeze(['desayuno']), at: '12:00', on: true, days: null }),
     Object.freeze({ id: 'comida', label: 'Comida', kind: 'comida', mealKeys: Object.freeze(['comida']), at: '16:00', on: true, days: null }),
@@ -18913,8 +18920,11 @@
     Object.freeze({ id: 'entreno', label: 'Entreno', kind: 'sino', mealKeys: Object.freeze([]), at: '21:00', on: true, days: null }),
     Object.freeze({ id: 'pasos', label: 'Pasos', kind: 'sino', mealKeys: Object.freeze([]), at: '21:30', on: false, days: null }),
     Object.freeze({ id: 'cena', label: 'Cena', kind: 'comida', mealKeys: Object.freeze(['cena']), at: '22:30', on: true, days: null }),
-    Object.freeze({ id: 'nota', label: 'Nota del día', kind: 'nota', mealKeys: Object.freeze([]), at: '23:00', on: false, days: null })
+    Object.freeze({ id: 'nota', label: 'Nota del día', kind: 'nota', mealKeys: Object.freeze([]), at: '23:00', on: false, days: null }),
+    Object.freeze({ id: 'noche', label: 'Resumen del día', kind: 'ia', mealKeys: Object.freeze([]), at: '22:00', on: false, days: null })
   ]);
+  // Foto del Diario mandada por WhatsApp: «<usuario>/jr-<día>-wa-<id>.jpg» en el bucket de fotos. No es una pregunta.
+  const PHOTO_ANSWER_RE = /^[0-9a-f-]{36}\/(jr-\d{4}-\d{2}-\d{2}-wa-[A-Za-z0-9]{1,40})\.jpg$/;
 
   const SLOT_BY_ID = Object.create(null);
   for (let i = 0; i < SLOTS.length; i++) {
@@ -19007,13 +19017,24 @@
   const OPINION_RE = /^(?:(?:(?:muy|bastante|super) (?![a-z]*[aeiou]s\b)|(?:todo|porque|much[oa]s?) |pero (?!ningun))[a-z]|(?:buen|buena|bien|mal|mala|normal|normalit[oa]|normalillo|regular|genial|fatal|perfect[oa]|excelente|estupend[oa]|increible|horrible|fenomenal|brutal|guay|tranquil[oa]|cansad[oa]|agotad[oa]|content[oa]|feliz|triste|productiv[oa]|intens[oa]|dur[oa]|aburrid[oa]|relajad[oa]|estresad[oa]|floj[oa]|flojit[oa]|redond[oa]|complet[oa]|decente|pasable|aceptable|ok)\b|dia (?!sin |de |menos|mas )[a-z])/;
 
   // Una cifra entre signos de interrogación o seguida de uno: «81?», «¿8?», «7500 pasos?».
-  const NUMBER_ASKED_RE = /¿\s*\d|\d[^?]*\?/;
+  // Sin `\d[^?]*\?`: con miles de cifras y ningún «?», esa expresión recorre el resto desde cada cifra (cuadrática).
+  const ASKED_OPEN_RE = /¿\s*\d/;
+  function isNumberAsked(text) {
+    const q = text.lastIndexOf('?');
+    return ASKED_OPEN_RE.test(text) || (q > 0 && /\d/.test(text.slice(0, q)));
+  }
 
   const ISO_YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
   const PAUSE_WORDS = new Set(['pausa', 'pausar', 'para', 'stop', 'baja']);
   const RESUME_WORDS = new Set(['activa', 'activar', 'reanudar']);
   const HELP_WORDS = new Set(['ayuda', 'help']);
+  const UNDO_WORDS = new Set(['deshacer', 'deshaz', 'undo']);
+
+  // Lo que el analizador de alimentos confunde: «mañana» con manzana, «gracias» con gachas, «trabajo» con rábanos, «te digo» con té.
+  const NOT_FOOD_RE = /[!¡¿?]|\b(?:(?:esta|media|la) )?ma[ñn]ana\b|\bgracias\b|\btrabajo\b|\bte (?=digo|cuento|aviso|escribo|lo )/gi;
+  // Peso, pasos, entreno o ánimo, en una frase ya normalizada: «pesé 72,4», «9000 pasos», «luego entrené».
+  const OTHER_TOPIC_RE = /\b(?:pes(?:e|o|aba)|kgs?|kilos?|pasos?|entren[a-z]*|gym|gimnasio|corr(?:i|er|ido)|caminad[oa]|anduve|animo|me siento|nota)\b|\b\d{2,3}[.,]\d\b|\b\d{1,3}(?:[.,]\d{3})+\b|\b\d{4,6}\b/;
 
   const tzFormatters = Object.create(null);
   const dstJumpCache = Object.create(null);
@@ -19359,7 +19380,7 @@
 
   function interpretRating(phrase, cleaned) {
     // «8?» o «¿8?» pregunta, no puntúa.
-    if (NUMBER_ASKED_RE.test(cleaned)) return textAnswer(cleaned);
+    if (isNumberAsked(cleaned)) return textAnswer(cleaned);
     // «*8*»: el mensaje es solo la cifra.
     const source = !RATING_RE.test(cleaned) && /^\d{1,2}$/.test(phrase) ? phrase : cleaned;
     const m = RATING_RE.exec(source);
@@ -19380,16 +19401,25 @@
   function interpretAnswer(slotId, text) {
     const slot = typeof slotId === 'string' ? SLOT_BY_ID[slotId] : null;
     const cleaned = cleanText(text);
+    if (slotId === 'foto') {
+      const photo = PHOTO_ANSWER_RE.exec(cleaned);
+      return photo ? { kind: 'photo', id: photo[1], path: cleaned } : { kind: 'unknown' };
+    }
     if (!slot || !cleaned) return { kind: 'unknown' };
 
     const phrase = normalizePhrase(cleaned);
     if (slot.kind === 'comida') return interpretMeal(phrase, cleaned);
     if (slotId === 'entreno') return interpretTraining(phrase);
     // «81?» o «¿7500?» pregunta, no afirma.
-    if ((slotId === 'pasos' || slotId === 'peso') && NUMBER_ASKED_RE.test(cleaned)) return { kind: 'unknown' };
+    if ((slotId === 'pasos' || slotId === 'peso') && isNumberAsked(cleaned)) return { kind: 'unknown' };
     if (slotId === 'pasos') return interpretSteps(phrase);
     if (slotId === 'peso') return interpretWeight(phrase);
     if (slotId === 'nota') return interpretRating(phrase, cleaned);
+    if (slotId === 'noche') {
+      // Cómo te sientes, del 1 al 5: se lee como una nota y solo vale un entero de ese rango.
+      const r = interpretRating(phrase, cleaned);
+      return r.kind === 'rating' && Number.isInteger(r.value) && r.value >= 1 && r.value <= 5 ? { kind: 'mood', value: r.value, text: r.text } : { kind: 'unknown' };
+    }
     return { kind: 'unknown' };
   }
 
@@ -19400,6 +19430,35 @@
     return needsWord ? withWord : rest;
   }
 
+  /** El texto de una comida sin lo que el analizador de alimentos lee como comida y no lo es. */
+  function foodText(text) {
+    return String(text || '').replace(NOT_FOOD_RE, ' ');
+  }
+
+  // Comer fuera según el título de un evento: la comida («cena», «almuerzo»…) y una señal de fuera, o un evento que ya lo es.
+  const OUT_MEALS = [['desayuno', /\bdesayun/i], ['comida', /\b(?:comida|comer|almuerzo|almorzar)\b/i], ['cena', /\b(?:cena|cenar)\b/i]];
+  const OUT_WITH_MEAL_RE = /\b(?:fuera|restaurante|con \S)/i;
+  const OUT_ALONE_RE = /\b(?:restaurante|boda|cumple\S*)/i;
+
+  /**
+   * Comida del plan que se hace fuera por un evento de la agenda, o ''. Sin la palabra de la comida, por la hora de
+   * inicio (hora local, «…T21:00…»): de 12 a 17, la comida; desde las 19, la cena.
+   */
+  function eatingOutMeal(title, start) {
+    const t = typeof title === 'string' ? title : '';
+    const byWord = OUT_MEALS.filter(function (m) { return m[1].test(t); })[0];
+    if (byWord) return OUT_WITH_MEAL_RE.test(t) || OUT_ALONE_RE.test(t) ? byWord[0] : '';
+    if (!OUT_ALONE_RE.test(t)) return '';
+    const h = /T(\d{2}):/.exec(typeof start === 'string' ? start : '');
+    const hour = h ? Number(h[1]) : -1;
+    return hour >= 19 ? 'cena' : (hour >= 12 && hour < 17 ? 'comida' : '');
+  }
+
+  /** ¿Habla también de peso, pasos, entreno o ánimo? Entonces no es solo la respuesta a una comida o a la nota. */
+  function mentionsOther(text) {
+    return OTHER_TOPIC_RE.test(normalizePhrase(cleanText(text)));
+  }
+
   function parseCommand(text) {
     const cleaned = cleanText(text);
     if (!cleaned) return null;
@@ -19408,6 +19467,7 @@
     if (PAUSE_WORDS.has(phrase)) return { type: 'pause' };
     if (RESUME_WORDS.has(phrase)) return { type: 'resume' };
     if (HELP_WORDS.has(phrase)) return { type: 'help' };
+    if (UNDO_WORDS.has(phrase)) return { type: 'undo' };
 
     const colonMatch = /^([a-zA-Z]+)\s*:\s*(.*)$/.exec(cleaned);
     if (colonMatch) {
@@ -19494,6 +19554,13 @@
     if (slotId === 'nota') {
       return 'No te he entendido. Escribe una nota de 0 a 10 o una frase para tu Diario.';
     }
+    if (slotId === 'noche') {
+      if (ans.kind === 'mood' && Number.isInteger(ans.value)) return 'Apuntado en tu Diario: un ' + ans.value + ' de 5.';
+      return 'No te he entendido. Dime cómo te sientes con un número del 1 al 5.';
+    }
+    if (slotId === 'manana') {
+      return 'No te he entendido. Usa los botones del mensaje o escribe, por ejemplo, «comida: lentejas».';
+    }
     return '';
   }
 
@@ -19505,6 +19572,9 @@
     questionText: questionText,
     interpretAnswer: interpretAnswer,
     parseCommand: parseCommand,
+    foodText: foodText,
+    mentionsOther: mentionsOther,
+    eatingOutMeal: eatingOutMeal,
     replyText: replyText
   };
 });
@@ -32100,9 +32170,12 @@
     merienda: 'Cubre el pre-entreno y la merienda',
     entreno: 'Los días de entreno de tu plan',
     pasos: 'Los días de descanso de tu plan',
-    nota: 'La guarda en el Diario, con la frase si la añades'
+    nota: 'La guarda en el Diario, con la frase si la añades',
+    manana: 'Con tu plan y tu agenda: compra, qué descongelar y qué cocinar',
+    noche: 'Cómo te sientes, para el Diario, y lo de mañana'
   };
   var syncing = null; // { account, promise }
+  var lastRows = null; // { account, rows }: lo último leído, para volver a aplicarlo al rehacer el plan
 
   function esc(s) { return M.Formatters.escapeHtml(s === null || s === undefined ? '' : String(s)); }
 
@@ -32187,10 +32260,7 @@
     return log;
   }
 
-  // Lo que el analizador de alimentos confunde: «mañana» con manzana, «gracias» con gachas, «trabajo» con rábanos, «te digo» con té.
-  var NOT_FOOD_RE = /[!¡¿?]|\b(?:(?:esta|media|la) )?ma[ñn]ana\b|\bgracias\b|\btrabajo\b|\bte (?=digo|cuento|aviso|escribo|lo )/gi;
-
-  function parseFood(text) { return M.NutritionParser.parseMealDescription(text.replace(NOT_FOOD_RE, ' ')); }
+  function parseFood(text) { return M.NutritionParser.parseMealDescription(A.foodText(text)); }
 
   /** ¿Reconoce el analizador al menos un alimento? */
   function hasFood(text) { return (parseFood(text).items || []).length > 0; }
@@ -32267,9 +32337,12 @@
    * Un texto en el que no se reconoce ningún alimento («en una reunión») se guarda, pero no marca la comida.
    */
   function applyRow(row, ctx) {
+    if (row.slot === 'foto') { applyPhoto(row, ctx); return; }
+    if (row.slot === 'resumen') { applySummary(row, ctx, String(row.answer || '').split('\n')); return; }
+    if (row.slot === 'proposito') { applyGoals(row, ctx); return; }
     var def = slotDef(row.slot);
     if (!def) return;
-    var ans = A.interpretAnswer(row.slot, row.answer);
+    var ans = answerOf(row);
     if (ans.kind === 'unknown') return;
     var st = ctx.getState();
     if (def.kind === 'comida') {
@@ -32296,26 +32369,161 @@
       if (handAfter(st, row.day, key, row.answered_at) || (weekKey(row.day) === markedWeek(ctx) && markedAfter(st, dayIdOf(row.day), key, row.answered_at))) return;
       if (Boolean(checks[key]) !== done) ctx.setState(M.State.toggleDayCheck(st, row.day, key));
       // El «no» también se guarda: así Hoy no vuelve a preguntarlo.
-      ctx.setState(M.State.setDayAnswer(ctx.getState(), row.day, key, done ? '' : 'no', row.answered_at));
+      ctx.setState(M.State.setDayAnswer(ctx.getState(), row.day, key, done || ans.kind === 'undone' ? '' : 'no', row.answered_at));
       return;
     }
+    // Deshecho: fuera la revisión que creó el asistente; si el peso fue a una revisión tuya, se queda.
+    if (def.id === 'peso' && ans.kind === 'undone') { ctx.setState(M.State.deleteProgressReview(st, 'wa-' + row.day)); return; }
     if (def.id === 'peso') {
       var same = (st.progressReviews || []).filter(function (r) { return r.fecha === row.day; })[0];
       ctx.setState(M.State.upsertProgressReview(st, Object.assign({ id: 'wa-' + row.day, fecha: row.day, medidas: {}, notas: '', photos: [] }, same || {}, { peso: ans.value })));
       return;
     }
-    if (def.id === 'nota') {
+    if (def.id === 'nota' || def.id === 'noche') {
       var journal = M.Journal.sanitizeJournalState(st.journal);
       var entry = M.Journal.getEntry(journal, row.day);
-      var input = { date: row.day, originalDate: entry ? row.day : null, title: entry ? entry.title : '', cover: entry ? entry.cover : null, ink: entry ? entry.ink : null, rating: ans.kind === 'rating' ? ans.value : (entry ? entry.rating : null) };
-      var said = ans.text || (entry ? '' : 'Nota por WhatsApp.');
-      input.doc = entry ? entry.doc || M.Journal.docFromPlainText(entry.text) : null;
-      // Se añade un párrafo al final; lo que ya había en la página no se toca.
-      if (said && !(entry && entry.text.split('\n').indexOf(said) !== -1)) {
-        input.doc = { v: 1, blocks: ((input.doc && entry.text && input.doc.blocks) || []).concat([{ t: 'p', r: [{ x: said }] }]) };
+      // shortcut: al deshacer solo se quita la nota; el párrafo añadido se queda. Guardar lo añadido si hace falta quitarlo.
+      if (ans.kind === 'undone') {
+        if (entry && entry.rating !== null) putPage(ctx, st, journal, { date: row.day, originalDate: row.day, title: entry.title, cover: entry.cover, ink: entry.ink, doc: entry.doc || M.Journal.docFromPlainText(entry.text), rating: null });
+        return;
       }
-      ctx.setState(Object.assign({}, st, { journal: M.Journal.upsertEntry(journal, input, ctx.nowIso()) }));
+      // El ánimo (1 a 5) cuenta en la nota del día como el antiguo estado de ánimo del Diario: el doble.
+      var rating = ans.kind === 'rating' ? ans.value : (ans.kind === 'mood' ? ans.value * 2 : null);
+      var input = { date: row.day, originalDate: entry ? row.day : null, title: entry ? entry.title : '', cover: entry ? entry.cover : null, ink: entry ? entry.ink : null, rating: rating !== null ? rating : (entry ? entry.rating : null) };
+      var said = ans.text || (entry ? '' : 'Nota por WhatsApp.');
+      input.doc = withParagraphs(entry, said ? [said] : []).doc;
+      putPage(ctx, st, journal, input);
     }
+  }
+
+  /**
+   * Guarda la página del Diario. Si se queda sin nada que guardar (sin título, texto, portada, dibujo ni valoración:
+   * p. ej. al deshacer su único propósito), la quita en vez de lanzar, porque un error aquí pararía la recogida entera.
+   * Si solo le queda la valoración, que el Diario no guarda sola, la deja como estaba para no perderla.
+   */
+  function putPage(ctx, st, journal, input) {
+    var doc = M.Journal.sanitizeDoc(input.doc);
+    var text = doc ? M.Journal.docToPlainText(doc) : '';
+    var empty = !String(input.title || '').trim() && !String(text || '').trim() && !input.cover && !M.Journal.sanitizeInk(input.ink);
+    if (empty && M.Journal.sanitizeRating(input.rating) !== null) return;
+    var next = empty ? M.Journal.deleteEntry(journal, input.date) : M.Journal.upsertEntry(journal, input, ctx.nowIso());
+    ctx.setState(Object.assign({}, st, { journal: next }));
+  }
+
+  /**
+   * La página con los párrafos añadidos al final, sin los que ya tiene: lo que ya había no se toca.
+   * → { doc, added } (doc null si no hay página ni nada que añadir).
+   */
+  function withParagraphs(entry, paragraphs) {
+    var have = entry ? entry.text.split('\n') : [];
+    var add = paragraphs.filter(function (p, i) { return p && have.indexOf(p) === -1 && paragraphs.indexOf(p) === i; });
+    var doc = entry ? entry.doc || M.Journal.docFromPlainText(entry.text) : null;
+    if (!add.length) return { doc: doc, added: 0 };
+    var blocks = ((doc && entry.text && doc.blocks) || []).concat(add.map(function (p) { return { t: 'p', r: [{ x: p }] }; }));
+    return { doc: { v: 1, blocks: blocks }, added: add.length };
+  }
+
+  /** Resumen del día (IA y, el domingo, la semana): un párrafo por línea al final de la página, como la nota. */
+  function applySummary(row, ctx, raw) {
+    var lines = raw.map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!lines.length) return; // vacío: no salió resumen
+    var st = ctx.getState();
+    var journal = M.Journal.sanitizeJournalState(st.journal);
+    var entry = M.Journal.getEntry(journal, row.day);
+    var next = withParagraphs(entry, lines);
+    if (!next.added) return;
+    var input = Object.assign(pageInput(entry, row.day, entry ? entry.cover : null), { doc: next.doc });
+    putPage(ctx, st, journal, input);
+  }
+
+  var GOAL_LABELS = { 1: 'mal', 2: 'regular', 3: 'bien' };
+
+  var GOAL_LINE_RE = /^Propósito (.+): (?:mal|regular|bien)$/;
+
+  /**
+   * Propósitos por WhatsApp («id:1-3» por línea): los propósitos no guardan notas semanales, así que van al Diario
+   * del día como «Propósito X: bien», una línea por propósito. La fila manda: una nota nueva sustituye a la de
+   * antes y un «deshacer» la quita. Solo se tocan esas líneas exactas; lo demás de la página se queda. Uno que ya
+   * no existe se salta.
+   */
+  function applyGoals(row, ctx) {
+    var st = ctx.getState();
+    var items = st && st.goals && Array.isArray(st.goals.items) ? st.goals.items : [];
+    var titles = items.map(function (g) { return g && typeof g.title === 'string' ? g.title : ''; }).filter(Boolean);
+    var want = {};
+    String(row.answer || '').split('\n').forEach(function (line) {
+      var cut = line.lastIndexOf(':');
+      var goal = cut > 0 ? items.filter(function (g) { return g && g.id === line.slice(0, cut); })[0] : null;
+      var label = GOAL_LABELS[line.slice(cut + 1)];
+      if (goal && label && goal.title) want[goal.title] = 'Propósito ' + goal.title + ': ' + label;
+    });
+    var journal = M.Journal.sanitizeJournalState(st.journal);
+    var entry = M.Journal.getEntry(journal, row.day);
+    var doc = entry ? entry.doc || M.Journal.docFromPlainText(entry.text) : null;
+    var blocks = (doc && entry.text && doc.blocks) || [];
+    var seen = {};
+    var out = [];
+    blocks.forEach(function (b) {
+      var m = b && b.t === 'p' ? GOAL_LINE_RE.exec((b.r || []).map(function (x) { return x.x; }).join('')) : null;
+      var title = m && titles.indexOf(m[1]) !== -1 ? m[1] : '';
+      if (!title) { out.push(b); return; }
+      if (want[title] && !seen[title]) out.push({ t: 'p', r: [{ x: want[title] }] }); // una sola, la de ahora
+      seen[title] = true;
+    });
+    Object.keys(want).forEach(function (title) { if (!seen[title]) out.push({ t: 'p', r: [{ x: want[title] }] }); });
+    if (JSON.stringify(out) === JSON.stringify(blocks)) return;
+    var input = Object.assign(pageInput(entry, row.day, entry ? entry.cover : null), { doc: { v: 1, blocks: out } });
+    putPage(ctx, st, journal, input);
+  }
+
+  /** Foto mandada por WhatsApp: portada del Diario de ese día, salvo que después se tocara a mano una página con portada. */
+  function applyPhoto(row, ctx) {
+    var ans = A.interpretAnswer('foto', row.answer);
+    if (ans.kind !== 'photo') return;
+    var st = ctx.getState();
+    var journal = M.Journal.sanitizeJournalState(st.journal);
+    var entry = M.Journal.getEntry(journal, row.day);
+    if (entry && entry.cover && (entry.cover.id === ans.id || Date.parse(entry.updatedAt) > Date.parse(row.answered_at))) return;
+    var cover = { id: ans.id, name: 'Foto por WhatsApp', cloudPath: ans.path };
+    putPage(ctx, st, journal, pageInput(entry, row.day, cover));
+  }
+
+  /** La página tal cual, con otra portada. */
+  function pageInput(entry, day, cover) {
+    return { date: day, originalDate: entry ? day : null, title: entry ? entry.title : '', ink: entry ? entry.ink : null,
+      rating: entry ? entry.rating : null, doc: entry ? entry.doc || M.Journal.docFromPlainText(entry.text) : null, cover: cover };
+  }
+
+  /**
+   * Trae de la nube la foto de WhatsApp y la procesa como una portada elegida a mano: la imagen, en data:, para este
+   * dispositivo (el Diario solo pinta data: y blob:) y la miniatura en la página, para los demás. → true si la pone.
+   */
+  function loadPhoto(ans, day, ctx) {
+    if (typeof ctx.signedPhotoUrl !== 'function' || typeof ctx.processImage !== 'function' || typeof fetch !== 'function') return Promise.resolve(false);
+    return Promise.resolve(ctx.signedPhotoUrl(ans.id)).then(function (res) {
+      return res && res.ok && res.signedUrl ? fetch(res.signedUrl).then(function (r) { return r.ok ? r.blob() : null; }) : null;
+    }).then(function (blob) {
+      return blob ? ctx.processImage(blob) : null;
+    }).then(function (img) {
+      if (!img || !img.ok || !/^data:image\//.test(img.dataUrl || '')) return false;
+      var st = ctx.getState();
+      var journal = M.Journal.sanitizeJournalState(st.journal);
+      var entry = M.Journal.getEntry(journal, day);
+      if (!entry || !entry.cover || entry.cover.id !== ans.id) return false; // la han cambiado entretanto
+      ctx.photoUrls[ans.id] = img.dataUrl;
+      if (!entry.cover.thumbDataUrl && img.thumbDataUrl) {
+        var cover = Object.assign({}, entry.cover, { thumbDataUrl: img.thumbDataUrl });
+        putPage(ctx, st, journal, pageInput(entry, day, cover));
+        ctx.persist();
+      }
+      ctx.render();
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  /** Lo que dice la fila. Vacía («») es una respuesta deshecha por WhatsApp: se revierte como una comida sin contestar. */
+  function answerOf(row) {
+    return row.answer === '' ? { kind: 'undone' } : A.interpretAnswer(row.slot, row.answer);
   }
 
   /**
@@ -32324,8 +32532,8 @@
    */
   function settleStock(row, ctx) {
     var def = slotDef(row.slot);
-    var ans = def && def.kind === 'comida' ? A.interpretAnswer(row.slot, row.answer) : { kind: 'unknown' };
-    if (ans.kind !== 'text' && ans.kind !== 'skip') return false;
+    var ans = def && def.kind === 'comida' ? answerOf(row) : { kind: 'unknown' };
+    if (ans.kind !== 'text' && ans.kind !== 'skip' && ans.kind !== 'undone') return false;
     var dayId = dayIdOf(row.day);
     var planDay = planDayOf(ctx.plan, dayId);
     var week = weekKey(row.day);
@@ -32341,6 +32549,19 @@
     return changed;
   }
 
+  /**
+   * Al rehacer el plan borrando lo marcado, las comidas contestadas esta semana vuelven a contar (C-14).
+   * Usa lo leído en la última recogida: no pide nada. → true si había algo que aplicar.
+   */
+  function reapplyWeek(ctx) {
+    var rows = (lastRows && lastRows.account === ctx.accountId ? lastRows.rows : []).filter(function (row) {
+      var def = slotDef(row.slot);
+      return def && def.kind === 'comida' && weekKey(row.day) === markedWeek(ctx);
+    });
+    rows.forEach(function (row) { applyRow(row, ctx); });
+    return rows.length > 0;
+  }
+
   /** Lee las respuestas de esta semana, la pasada y las pendientes, las aplica y repinta. Nunca lanza. */
   function sync(ctx) {
     if (!ctx.cloudReady) return Promise.resolve(false);
@@ -32352,12 +32573,19 @@
     run.promise = ctx.rest('assistant_log?select=id,slot,day,answer,answered_at,applied_at&answer=not.is.null&or=(applied_at.is.null,day.gte.' + from + ')&order=answered_at.asc&limit=500').then(function (res) {
       if (!res || !res.ok || !Array.isArray(res.data) || ctx.currentAccount() !== account) return false; // sin tabla o sin conexión
       var rows = res.data;
+      lastRows = { account: account, rows: rows };
       var rolled = Boolean(ctx.rollWeek && ctx.rollWeek());
       var pending = rows.filter(function (r) { return !r.applied_at; });
-      pending.forEach(function (row) { applyRow(row, ctx); });
+      // Una fila que falla no para las demás: se queda sin aplicar y se reintenta en la siguiente recogida.
+      var failed = pending.filter(function (row) { try { applyRow(row, ctx); return false; } catch (e) { return true; } });
+      pending = pending.filter(function (r) { return failed.indexOf(r) === -1; });
       var settled = rows.filter(function (r) { return r.applied_at && settleStock(r, ctx); }).length > 0;
       ctx.setMealLog(buildMealLog(rows, ctx.todayIso(), ctx.plan, ctx.getState()), buildPastLog(rows, ctx.todayIso()));
       if (pending.length || settled || rolled) ctx.persist();
+      pending.forEach(function (r) {
+        var photo = r.slot === 'foto' ? A.interpretAnswer('foto', r.answer) : null;
+        if (photo && photo.kind === 'photo') loadPhoto(photo, r.day, ctx);
+      });
       if (rows.length || rolled) ctx.render();
       return Promise.all(pending.map(function (r) {
         // Solo si la respuesta sigue siendo la que se ha aplicado: puede llegar una corrección entre medias.
@@ -32588,6 +32816,8 @@
     withHandLog: withHandLog,
     handAnswer: handAnswer,
     applyRow: applyRow,
+    loadPhoto: loadPhoto,
+    reapplyWeek: reapplyWeek,
     sync: sync,
     renderEaten: renderEaten,
     renderPast: renderPast,
@@ -41629,6 +41859,9 @@
         photoStore: featurePhotoStore,
         getPhotoStoreKey: getPhotoStoreKey,
         photoUrls: photoUrls,
+        signedPhotoUrl: function (id) { // portada del Diario llegada por WhatsApp
+          return isApprovedCloudUser() && typeof auth.client.getSignedPhotoUrl === 'function' ? auth.client.getSignedPhotoUrl(id) : Promise.resolve(null);
+        },
         copyText: function (text) {
           return new Promise(function (resolve) {
             copyTextToClipboard(String(text || ''), function () { resolve(true); }, function () { resolve(false); });
@@ -45761,10 +45994,16 @@
         pool: opts.pool
       };
 
+      if (options.clearCompleted) rollWeek(); // lo que devuelve a la nevera es de esta semana
       if (typeof State.applyRandomPlan === 'function') {
         state = preserveRuntimeFields(State.applyRandomPlan(state, res.randomPlan, {
           clearCompleted: Boolean(options.clearCompleted)
         }), state);
+      }
+      if (options.clearCompleted) {
+        // Lo contestado por WhatsApp esta semana vuelve a contar en el plan nuevo.
+        var asis = getFeatureRenderer({ global: 'RenderAsistente' });
+        if (asis && typeof asis.reapplyWeek === 'function') asis.reapplyWeek(buildFeatureCtx());
       }
 
       state.activeTab = 'semanal';
