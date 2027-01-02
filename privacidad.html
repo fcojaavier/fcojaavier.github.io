@@ -36,18 +36,31 @@ footer{margin-top:28px;color:var(--ink2);font-size:14px}
 <h2>Qué guarda</h2>
 <ul>
 <li><strong>Cuenta:</strong> correo, nombre y lo que apuntas, incluidas las fotos.</li>
-<li><strong>Asistente de WhatsApp:</strong> tu número o identificador de WhatsApp, las horas de las preguntas, tus respuestas y cuándo llegan.</li>
-<li><strong>Google Calendar:</strong> el permiso de acceso. Los eventos se leen y se cambian desde tu navegador; EIPCS no los guarda.</li>
+<li><strong>Asistente de WhatsApp:</strong> tu número o identificador de WhatsApp, tu zona horaria, tus preferencias y lo que apunta por ti. También la conversación, lo que recuerda de ti, lo que ha hecho, los mensajes que aún no ha atendido y el gasto en IA. No guarda tus notas de voz, solo su texto. De las fotos que le mandas, guarda las que pone de portada en el Diario. Si lo usaste en una versión anterior, siguen guardadas las horas de las preguntas, que ya no se usan.</li>
+<li><strong>Google Calendar:</strong> el permiso de acceso. En el Diario, los eventos se leen y se cambian desde tu navegador. Si usas el asistente, el servidor también lee la agenda de hoy y de mañana de tu calendario principal, sin cambiarla. EIPCS no guarda los eventos, pero el asistente puede nombrarlos en sus mensajes, que sí se guardan.</li>
 <li><strong>Platos compartidos:</strong> los ven todas las cuentas aprobadas, con tu nombre visible como autor, o con tu correo si no tienes nombre.</li>
 </ul>
 <p>El administrador ve el correo, el nombre visible, el rol y el estado de cada cuenta, para aprobarla.</p>
-<p>Se conserva mientras exista tu cuenta, salvo algunos registros que se recortan solos. Por ejemplo: de los entrenos y pasos marcados se guardan las últimas 120 fechas; de lo contestado a mano en Hoy, las últimas 150; de la preparación de comidas, las últimas 26 semanas. Las comidas hechas se vacían cada semana, y los identificadores de los mensajes de WhatsApp recibidos, que sirven para no atender dos veces el mismo, se borran a los 7 días.</p>
+<p>Se conserva mientras exista tu cuenta, salvo algunos registros que se recortan solos. Por ejemplo: de los entrenos y pasos marcados se guardan las últimas 120 fechas; de lo contestado a mano en Hoy, las últimas 150; de la preparación de comidas, las últimas 26 semanas. Las comidas hechas se vacían cada semana.</p>
+<p>Del asistente, la conversación y el registro de lo que ha hecho se borran a los 90 días. Los mensajes de WhatsApp, tal como llegan, se borran a los 7 días si ya están atendidos.</p>
 </section>
 
 <section>
 <h2>Dónde está</h2>
 <p>En Supabase, el servicio que aloja la base de datos, y en una copia en tu navegador. Los mensajes pasan por WhatsApp, de Meta, que aplica su propia política.</p>
 <p>EIPCS no usa cookies. La copia y la sesión se guardan en el almacenamiento local del navegador (localStorage, y las fotos en IndexedDB).</p>
+</section>
+
+<section>
+<h2>Qué recibe la inteligencia artificial</h2>
+<p>Solo si vinculas tu WhatsApp. El asistente usa dos servicios, y cada uno aplica su propia política:</p>
+<ul>
+<li><strong>Claude, de Anthropic, al contestarte:</strong> lo que escribes, el texto de tus notas de voz, las fotos que le mandas, el mensaje que cites y la conversación de los últimos 7 días, hasta 40 mensajes. También lo que recuerda de ti y cómo va tu día: comidas, calorías y proteína, entreno, pasos, peso, nota, lo escrito ese día en el Diario, agenda de hoy y de mañana, cocina, compra, lo que caduca y tus propósitos, con su motivo y sus tareas. Los domingos, además, un resumen de la semana.</li>
+<li><strong>Claude, al escribirte por su cuenta:</strong> lo mismo, pero sin fotos.</li>
+<li><strong>Claude, al redactar el resumen del Diario:</strong> solo lo de ese día: comidas, entreno, pasos, peso, nota y lo escrito en el Diario, también lo que escribes a mano. Lo hace mientras sigas vinculado, aunque el asistente esté en pausa.</li>
+<li><strong>Gemini, de Google:</strong> la grabación de tus notas de voz, para pasarla a texto. No recibe nada más de ti.</li>
+</ul>
+<p>De la agenda salen solo el título y las horas, y se tapan los correos y los teléfonos del título. EIPCS no les envía tu nombre, tu correo, tu número de WhatsApp, tus finanzas, tus medidas ni las fotos que subes a la web. Si escribes alguno de esos datos en un mensaje o en el Diario, sí puede llegarles.</p>
 </section>
 
 <section>
@@ -63,16 +76,18 @@ footer{margin-top:28px;color:var(--ink2);font-size:14px}
 <section id="borrar">
 <h2>Cómo borrar tus datos</h2>
 <ul>
-<li><strong>WhatsApp:</strong> Cuenta → Asistente de WhatsApp → Desvincular. Borra tu número y tu identificador. Las respuestas y las horas de las preguntas se quedan en tu cuenta.</li>
+<li><strong>WhatsApp:</strong> Cuenta → Asistente de WhatsApp → Desvincular. Borra de tus ajustes el número y el identificador, y también los mensajes sin atender. Los mensajes ya atendidos, que llevan tu número o identificador, tardan hasta 7 días en borrarse. La conversación y el registro de lo que ha hecho siguen hasta cumplir 90 días. Los recuerdos, las preferencias, lo apuntado y el gasto se quedan en tu cuenta.</li>
+<li><strong>Recuerdos del asistente:</strong> Cuenta → Asistente de WhatsApp → Lo que sabe de ti → Borrar. Hazlo antes de desvincular, porque después no se ven. También puedes pedirle por WhatsApp que los olvide; así, el texto tarda algo más de un día en borrarse del registro. Lo que dijiste en la conversación sigue ahí hasta los 90 días. Los compromisos ya cerrados no salen en la lista y se quedan en tu cuenta.</li>
+<li><strong>Portadas enviadas por WhatsApp:</strong> si le pides deshacer una, se quita del Diario, pero el archivo sigue guardado.</li>
 <li><strong>Google Calendar:</strong> Diario → Desconectar. Borra el permiso y pide a Google que lo retire. Tus eventos siguen en Google.</li>
-<li><strong>Todo lo demás:</strong> pide el borrado de la cuenta abriendo una <a href="https://github.com/fcojaavier/fcojaavier.github.io/issues">incidencia en GitHub</a>. Se hace a mano e incluye las respuestas de WhatsApp, las fotos y los platos compartidos.</li>
+<li><strong>Todo lo demás:</strong> pide el borrado de la cuenta abriendo una <a href="https://github.com/fcojaavier/fcojaavier.github.io/issues">incidencia en GitHub</a>. Se hace a mano e incluye la conversación, los recuerdos y los apuntes del asistente, las fotos y los platos compartidos.</li>
 </ul>
 <p>Las incidencias son públicas: no escribas tu correo, tu teléfono ni otros datos personales. Escribe solo el nombre que aparece arriba en Cuenta; con él, el administrador encuentra tu cuenta en su lista.</p>
 <p>Si no elegiste nombre al registrarte, ese nombre es el principio de tu correo, lo que va antes de la @, y no se puede cambiar desde Cuenta. En ese caso, escribe solo una parte que no lo revele.</p>
 <p>La copia del navegador se borra desde sus ajustes, con los datos de este sitio. Los mensajes de tu chat, desde WhatsApp.</p>
 </section>
 
-<footer>Dudas: la misma página de incidencias. Última actualización: 1 de enero de 2027.</footer>
+<footer>Dudas: la misma página de incidencias. Última actualización: 2 de enero de 2027.</footer>
 </main>
 </body>
 </html>

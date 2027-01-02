@@ -32164,16 +32164,8 @@
   var GCal = M.GCal;
   var DAY_IDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
   var DAY_NAMES = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
-  var INPUT_CLS = 'min-h-[44px] md:min-h-[36px] px-3 text-sm ds-band2 ds-ink border border-[var(--ds-rule-strong)] rounded-[3px]';
-  var HINTS = {
-    peso: 'Lo guarda en Progreso',
-    merienda: 'Cubre el pre-entreno y la merienda',
-    entreno: 'Los días de entreno de tu plan',
-    pasos: 'Los días de descanso de tu plan',
-    nota: 'La guarda en el Diario, con la frase si la añades',
-    manana: 'Con tu plan y tu agenda: compra, qué descongelar y qué cocinar',
-    noche: 'Cómo te sientes, para el Diario, y lo de mañana'
-  };
+  var NOTE_FILLER = 'Nota por WhatsApp.';
+  var INPUT_CLS = 'min-h-[44px] px-3 text-sm ds-band2 ds-ink border border-[var(--ds-rule-strong)] rounded-[3px]';
   var syncing = null; // { account, promise }
   var lastRows = null; // { account, rows }: lo último leído, para volver a aplicarlo al rehacer el plan
 
@@ -32182,20 +32174,6 @@
   function slotDef(id) {
     for (var i = 0; i < A.SLOTS.length; i++) if (A.SLOTS[i].id === id) return A.SLOTS[i];
     return null;
-  }
-
-  /** Entreno y pasos se preguntan según el plan: gimnasio unos días, pasos los otros. */
-  function suggestedSlots(plan) {
-    var slots = A.sanitizeSlots({});
-    var train = [];
-    var rest = [];
-    DAY_IDS.forEach(function (id, i) {
-      var day = (plan || []).filter(function (d) { return d.id === id; })[0];
-      (day && day.esEntreno ? train : rest).push(i);
-    });
-    slots.entreno.days = train.length ? train : null;
-    slots.pasos.days = rest.length ? rest : null;
-    return slots;
   }
 
   // ---------------------------------------------------------------------------
@@ -32236,8 +32214,8 @@
       if (!def || def.kind !== 'comida' || idx === -1) return;
       var planDay = (plan || []).filter(function (d) { return d.id === DAY_IDS[idx]; })[0];
       if (!planDay) return;
-      var ans = A.interpretAnswer(row.slot, row.answer);
-      if (ans.kind === 'unknown') return;
+      var ans = answerOf(row);
+      if (ans.kind !== 'plan' && ans.kind !== 'skip' && ans.kind !== 'text') return;
       var keys = mealKeysFor(def, planDay);
       var day = log[DAY_IDS[idx]] = log[DAY_IDS[idx]] || {};
       keys.forEach(function (key, i) {
@@ -32321,11 +32299,13 @@
     var order = A.SLOTS.map(function (s) { return s.id; });
     return rows.filter(function (row) {
       var def = slotDef(row.slot);
-      return def && def.kind === 'comida' && week.indexOf(row.day) !== -1 && A.interpretAnswer(row.slot, row.answer).kind !== 'unknown';
+      if (!def || def.kind !== 'comida' || week.indexOf(row.day) === -1) return false;
+      var ans = answerOf(row);
+      return ans.kind === 'plan' || ans.kind === 'skip' || ans.kind === 'text';
     }).sort(function (a, b) {
       return a.day === b.day ? order.indexOf(a.slot) - order.indexOf(b.slot) : (a.day < b.day ? -1 : 1);
     }).map(function (row) {
-      var ans = A.interpretAnswer(row.slot, row.answer);
+      var ans = answerOf(row);
       return { rowId: row.id, day: row.day, label: slotDef(row.slot).label, text: ans.kind === 'plan' ? 'Lo del plan.' : (ans.kind === 'skip' ? 'Nada.' : ans.text) };
     });
   }
@@ -32336,14 +32316,26 @@
    * deja la nevera descontada o no. La nevera sigue a la respuesta: solo se descuenta si se comió lo del plan.
    * Un texto en el que no se reconoce ningún alimento («en una reunión») se guarda, pero no marca la comida.
    */
-  function applyRow(row, ctx) {
+  function applyRow(row, ctx, antes) {
     if (row.slot === 'foto') { applyPhoto(row, ctx); return; }
-    if (row.slot === 'resumen') { applySummary(row, ctx, String(row.answer || '').split('\n')); return; }
+    if (row.slot === 'resumen') {
+      if (row.value !== null && row.value !== undefined) { applyDiaryRow(row, ctx, antes); return; }
+      // Fila resumen antigua (sin value): mismo comportamiento que antes (withParagraphs, sin tocar si no añade nada).
+      var sumAns = answerOf(row);
+      if (sumAns.kind !== 'resumen' || !sumAns.parrafos.length) return;
+      var sumSt = ctx.getState();
+      var sumJournal = M.Journal.sanitizeJournalState(sumSt.journal);
+      var sumEntry = M.Journal.getEntry(sumJournal, row.day);
+      var sumRes = withParagraphs(sumEntry, sumAns.parrafos);
+      if (!sumRes.added) return;
+      putPage(ctx, sumSt, sumJournal, Object.assign(pageInput(sumEntry, row.day, sumEntry ? sumEntry.cover : null), { doc: sumRes.doc }));
+      return;
+    }
     if (row.slot === 'proposito') { applyGoals(row, ctx); return; }
     var def = slotDef(row.slot);
     if (!def) return;
     var ans = answerOf(row);
-    if (ans.kind === 'unknown') return;
+    if (ans.kind === 'unknown' || ans.kind === 'invalid') return;
     var st = ctx.getState();
     if (def.kind === 'comida') {
       var dayId = dayIdOf(row.day);
@@ -32376,13 +32368,18 @@
     if (def.id === 'peso' && ans.kind === 'undone') { ctx.setState(M.State.deleteProgressReview(st, 'wa-' + row.day)); return; }
     if (def.id === 'peso') {
       var same = (st.progressReviews || []).filter(function (r) { return r.fecha === row.day; })[0];
+      if (same && same.peso === ans.value) return;
       ctx.setState(M.State.upsertProgressReview(st, Object.assign({ id: 'wa-' + row.day, fecha: row.day, medidas: {}, notas: '', photos: [] }, same || {}, { peso: ans.value })));
+      return;
+    }
+    if (def.id === 'nota' && row.value !== null && row.value !== undefined) {
+      applyDiaryRow(row, ctx, antes);
       return;
     }
     if (def.id === 'nota' || def.id === 'noche') {
       var journal = M.Journal.sanitizeJournalState(st.journal);
       var entry = M.Journal.getEntry(journal, row.day);
-      // shortcut: al deshacer solo se quita la nota; el párrafo añadido se queda. Guardar lo añadido si hace falta quitarlo.
+      // Fila antigua deshecha (`value` null y `answer` vacía): se mantiene el comportamiento previo.
       if (ans.kind === 'undone') {
         if (entry && entry.rating !== null) putPage(ctx, st, journal, { date: row.day, originalDate: row.day, title: entry.title, cover: entry.cover, ink: entry.ink, doc: entry.doc || M.Journal.docFromPlainText(entry.text), rating: null });
         return;
@@ -32390,7 +32387,7 @@
       // El ánimo (1 a 5) cuenta en la nota del día como el antiguo estado de ánimo del Diario: el doble.
       var rating = ans.kind === 'rating' ? ans.value : (ans.kind === 'mood' ? ans.value * 2 : null);
       var input = { date: row.day, originalDate: entry ? row.day : null, title: entry ? entry.title : '', cover: entry ? entry.cover : null, ink: entry ? entry.ink : null, rating: rating !== null ? rating : (entry ? entry.rating : null) };
-      var said = ans.text || (entry ? '' : 'Nota por WhatsApp.');
+      var said = ans.text || (entry ? '' : NOTE_FILLER);
       input.doc = withParagraphs(entry, said ? [said] : []).doc;
       putPage(ctx, st, journal, input);
     }
@@ -32423,16 +32420,109 @@
     return { doc: { v: 1, blocks: blocks }, added: add.length };
   }
 
-  /** Resumen del día (IA y, el domingo, la semana): un párrafo por línea al final de la página, como la nota. */
-  function applySummary(row, ctx, raw) {
-    var lines = raw.map(function (l) { return l.trim(); }).filter(Boolean);
-    if (!lines.length) return; // vacío: no salió resumen
+  function blockParagraphText(b) {
+    if (!b || b.t !== 'p' || !Array.isArray(b.r)) return null;
+    return b.r.map(function (r) { return r && typeof r.x === 'string' ? r.x : ''; }).join('').trim();
+  }
+
+  /**
+   * Aplica una fila de `nota` o `resumen` al Diario: sustituye o quita los párrafos de `retirar` sin tocar lo del usuario,
+   * y actualiza la valoración (en `nota`) con independencia de los párrafos.
+   * antes: el Diario al empezar la recogida, para saber si la página se ha tocado a mano.
+   */
+  function applyDiaryRow(row, ctx, antes) {
+    var ans = answerOf(row);
+    if (ans.kind !== 'diario' && ans.kind !== 'resumen' && ans.kind !== 'undone') return;
     var st = ctx.getState();
     var journal = M.Journal.sanitizeJournalState(st.journal);
     var entry = M.Journal.getEntry(journal, row.day);
-    var next = withParagraphs(entry, lines);
-    if (!next.added) return;
-    var input = Object.assign(pageInput(entry, row.day, entry ? entry.cover : null), { doc: next.doc });
+    var doc = entry ? (entry.doc || (entry.text ? M.Journal.docFromPlainText(entry.text) : null)) : null;
+    var blocks = (doc && Array.isArray(doc.blocks)) ? doc.blocks.slice() : [];
+
+    var parrafos = ans.parrafos || [];
+    // `aplicado` (v3.1): lo que el servidor sabe que ya estaba puesto y, en `quiza` y `quizaNotas`, cómo pudo dejar la página esta app sin que constara: una lista de párrafos y una nota por versión.
+    // shortcut: lo del asistente se reconoce por su texto o su cifra. Si además de perderse el aviso el usuario edita ese párrafo, el nuevo se añade aparte; y si pone a mano la misma nota que una versión sin confirmar, cuenta como del asistente. Para evitarlo haría falta marcar en la página qué es del asistente.
+    var aplicado = isPlainObj(row.aplicado) ? row.aplicado : {};
+    var puestos = validStringList(aplicado.parrafos) || [];
+    var quiza = (Array.isArray(aplicado.quiza) ? aplicado.quiza : []).map(validStringList).filter(Boolean);
+    var retirar = (ans.retirar || []).concat(quiza.reduce(function (todos, v) {
+      return todos.concat(v.filter(function (p) { return parrafos.indexOf(p) === -1 && todos.indexOf(p) === -1; }));
+    }, []));
+    var habia = blocks.map(blockParagraphText);
+    // Falta un párrafo que consta como puesto. Si la página es la de una versión sin confirmar que no lo llevaba, lo quitó ella; si no, el usuario.
+    var loQuitoOtra = function (p) { return quiza.some(function (v) { return v.indexOf(p) === -1 && v.every(function (x) { return habia.indexOf(x) !== -1; }); }); };
+    var removed = [];
+    var foundCount = 0;
+    for (var ri = 0; ri < retirar.length; ri++) {
+      var target = retirar[ri];
+      if (!target || target === NOTE_FILLER) continue;
+      for (var bi = blocks.length - 1; bi >= 0; bi--) {
+        if (!removed[bi] && blockParagraphText(blocks[bi]) === target) {
+          removed[bi] = true;
+          foundCount++;
+          break;
+        }
+      }
+    }
+
+    var nextBlocks;
+    if (ans.kind === 'undone') {
+      nextBlocks = blocks.filter(function (_b, i) { return !removed[i]; });
+    } else if ((ans.retirar || []).length > 0 && foundCount === 0 && !ans.retirar.every(loQuitoOtra)) {
+      // El usuario editó o borró lo que puso el asistente: no se toca ningún párrafo.
+      nextBlocks = blocks;
+    } else {
+      var kept = [];
+      var insertAt = -1;
+      for (var i = 0; i < blocks.length; i++) {
+        if (removed[i]) {
+          if (insertAt === -1) insertAt = kept.length;
+        } else {
+          kept.push(blocks[i]);
+        }
+      }
+      if (insertAt === -1) insertAt = kept.length;
+      var existing = kept.map(blockParagraphText).filter(function (t) { return t !== null; });
+      var added = [];
+      parrafos.forEach(function (p) {
+        // Ya se puso y no está: el usuario lo ha editado o borrado.
+        if (p && existing.indexOf(p) === -1 && added.indexOf(p) === -1 && (puestos.indexOf(p) === -1 || loQuitoOtra(p))) added.push(p);
+      });
+      nextBlocks = kept.slice(0, insertAt).concat(added.map(function (p) { return { t: 'p', r: [{ x: p }] }; }), kept.slice(insertAt));
+    }
+
+    var curRating = entry ? entry.rating : null;
+    var nextRating = curRating;
+    if (row.slot === 'nota') {
+      var puesta = isFiniteNum(aplicado.rating) ? round1(aplicado.rating) : null;
+      var quizaNotas = (Array.isArray(aplicado.quizaNotas) ? aplicado.quizaNotas : []).filter(function (n) { return n === null || isFiniteNum(n); }).map(function (n) { return n === null ? null : round1(n); });
+      if (ans.kind === 'diario' && ans.hasRating) {
+        // Una nota que no es del asistente, en una página tocada después de decir esta, la ha puesto el usuario a mano: se queda.
+        var previa = M.Journal.getEntry(M.Journal.sanitizeJournalState(antes || st.journal), row.day);
+        var aMano = row.aplicado !== undefined && previa && previa.rating !== null && previa.rating !== puesta && quizaNotas.indexOf(previa.rating) === -1 &&
+          Date.parse(previa.updatedAt) > Date.parse(row.value.ratingDe || row.answered_at);
+        if (!aMano) nextRating = ans.rating;
+      } else if (ans.kind === 'undone' ? ans.hasRating && curRating === ans.rating : ans.hasRetirada && curRating === ans.ratingRetirada) nextRating = null;
+      else if (quizaNotas.indexOf(curRating) !== -1) nextRating = ans.kind === 'undone' || ans.hasRetirada ? null : puesta;
+    }
+
+    // El relleno «Nota por WhatsApp.» solo existe para sostener una valoración sin otro contenido real.
+    var blocksWithoutFiller = nextBlocks.filter(function (b) { return blockParagraphText(b) !== NOTE_FILLER; });
+    var otherDoc = blocksWithoutFiller.length ? M.Journal.sanitizeDoc({ v: 1, blocks: blocksWithoutFiller }) : null;
+    var hasOtherContent = Boolean(
+      (entry && (String(entry.title || '').trim() || entry.cover || M.Journal.sanitizeInk(entry.ink))) ||
+      (otherDoc && M.Journal.docToPlainText(otherDoc))
+    );
+    if (hasOtherContent || nextRating === null) {
+      nextBlocks = blocksWithoutFiller;
+    } else if (!nextBlocks.some(function (b) { return blockParagraphText(b) === NOTE_FILLER; })) {
+      nextBlocks = nextBlocks.concat([{ t: 'p', r: [{ x: NOTE_FILLER }] }]);
+    }
+
+    if (!entry && !nextBlocks.length && nextRating === null) return;
+    var nextDoc = nextBlocks.length ? { v: 1, blocks: nextBlocks } : null;
+    if (entry && nextRating === curRating && JSON.stringify(nextDoc) === JSON.stringify(doc)) return;
+    var input = Object.assign(pageInput(entry, row.day, entry ? entry.cover : null), { doc: nextDoc, rating: nextRating });
     putPage(ctx, st, journal, input);
   }
 
@@ -32476,14 +32566,34 @@
     putPage(ctx, st, journal, input);
   }
 
-  /** Foto mandada por WhatsApp: portada del Diario de ese día, salvo que después se tocara a mano una página con portada. */
+  function isWaCoverOfDay(cover, day) {
+    return Boolean(cover && typeof cover.id === 'string' && cover.id.indexOf('jr-' + day + '-wa-') === 0);
+  }
+
+  /** Foto mandada por WhatsApp: portada del Diario de ese día. Las portadas de WhatsApp se sustituyen o quitan siempre; las del usuario se respetan. */
   function applyPhoto(row, ctx) {
-    var ans = A.interpretAnswer('foto', row.answer);
-    if (ans.kind !== 'photo') return;
+    var ans = answerOf(row);
+    if (ans.kind !== 'photo' && ans.kind !== 'undone') return;
     var st = ctx.getState();
     var journal = M.Journal.sanitizeJournalState(st.journal);
     var entry = M.Journal.getEntry(journal, row.day);
-    if (entry && entry.cover && (entry.cover.id === ans.id || Date.parse(entry.updatedAt) > Date.parse(row.answered_at))) return;
+    if (ans.kind === 'undone') {
+      if (!entry || !isWaCoverOfDay(entry.cover, row.day)) return;
+      var input = pageInput(entry, row.day, null);
+      var doc = M.Journal.sanitizeDoc(input.doc);
+      var text = doc ? M.Journal.docToPlainText(doc) : '';
+      // Si solo queda la valoración, el relleno permite quitar la portada sin perder la nota.
+      if (!String(input.title || '').trim() && !String(text || '').trim() && !M.Journal.sanitizeInk(input.ink) && M.Journal.sanitizeRating(input.rating) !== null) {
+        var prevBlocks = (doc && Array.isArray(doc.blocks)) ? doc.blocks.slice() : [];
+        input.doc = { v: 1, blocks: prevBlocks.concat([{ t: 'p', r: [{ x: NOTE_FILLER }] }]) };
+      }
+      putPage(ctx, st, journal, input);
+      return;
+    }
+    if (entry && entry.cover) {
+      if (entry.cover.id === ans.id) return;
+      if (!isWaCoverOfDay(entry.cover, row.day) && Date.parse(entry.updatedAt) > Date.parse(row.answered_at)) return;
+    }
     var cover = { id: ans.id, name: 'Foto por WhatsApp', cloudPath: ans.path };
     putPage(ctx, st, journal, pageInput(entry, row.day, cover));
   }
@@ -32521,9 +32631,103 @@
     }).catch(function () { return false; });
   }
 
-  /** Lo que dice la fila. Vacía («») es una respuesta deshecha por WhatsApp: se revierte como una comida sin contestar. */
+  function isPlainObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+  function isFiniteNum(v) { return typeof v === 'number' && Number.isFinite(v); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+
+  function splitLines(raw) {
+    return String(raw || '').replace(/\r\n?/g, '\n').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+  }
+
+  function validStringList(raw) {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) return null;
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (typeof raw[i] !== 'string') return null;
+      out = out.concat(splitLines(raw[i]));
+    }
+    return out;
+  }
+
+  /**
+   * Único punto que interpreta una fila de `assistant_log`. Si `value` viene relleno, manda sobre `answer`
+   * y un `value` inválido devuelve `{ kind: 'invalid' }` sin recurrir a `answer`.
+   */
   function answerOf(row) {
-    return row.answer === '' ? { kind: 'undone' } : A.interpretAnswer(row.slot, row.answer);
+    if (!row || typeof row.slot !== 'string') return { kind: 'invalid' };
+    var slot = row.slot;
+    // Slots sin `value` en el contrato: se leen siempre como antes.
+    if (slot === 'noche' || slot === 'proposito' || slot === 'plato') {
+      if (row.answer === '') return { kind: 'undone', legacy: true };
+      return slot === 'noche' ? A.interpretAnswer('noche', row.answer) : { kind: 'unknown' };
+    }
+    if (row.value === null || row.value === undefined) {
+      if (row.answer === '') return { kind: 'undone', parrafos: [], retirar: [], legacy: true };
+      if (slot === 'resumen') return { kind: 'resumen', parrafos: splitLines(row.answer), retirar: [] };
+      return A.interpretAnswer(slot, row.answer);
+    }
+    var v = row.value;
+    if (!isPlainObj(v) || typeof v.kind !== 'string') return { kind: 'invalid' };
+    if (slot === 'desayuno' || slot === 'comida' || slot === 'merienda' || slot === 'cena') {
+      if (v.kind === 'undone' || v.kind === 'plan' || v.kind === 'skip') return { kind: v.kind };
+      if (v.kind === 'text' && typeof v.text === 'string' && v.text.trim()) return { kind: 'text', text: v.text.trim() };
+      return { kind: 'invalid' };
+    }
+    if (slot === 'entreno') {
+      return (v.kind === 'undone' || v.kind === 'yes' || v.kind === 'no') ? { kind: v.kind } : { kind: 'invalid' };
+    }
+    if (slot === 'pasos') {
+      if (v.kind === 'undone') return { kind: 'undone' };
+      if (v.kind === 'number' && isFiniteNum(v.value) && v.value >= 0 && v.value <= 100000) return { kind: 'number', value: Math.round(v.value) };
+      return { kind: 'invalid' };
+    }
+    if (slot === 'peso') {
+      if (v.kind === 'undone') return { kind: 'undone' };
+      if (v.kind === 'number' && isFiniteNum(v.value) && v.value >= 40 && v.value <= 200) return { kind: 'number', value: round1(v.value) };
+      return { kind: 'invalid' };
+    }
+    if (slot === 'foto') {
+      if (v.kind === 'undone') return { kind: 'undone' };
+      if (v.kind === 'photo' && typeof v.path === 'string' && typeof v.id === 'string') {
+        var parsed = A.interpretAnswer('foto', v.path);
+        if (parsed.kind === 'photo' && parsed.id === v.id.trim()) return { kind: 'photo', id: parsed.id, path: parsed.path };
+      }
+      return { kind: 'invalid' };
+    }
+    if (slot === 'resumen') {
+      var retR = validStringList(v.retirar);
+      if (retR === null) return { kind: 'invalid' };
+      if (v.kind === 'undone') return { kind: 'undone', parrafos: [], retirar: retR };
+      if (v.kind === 'resumen') {
+        var parR = validStringList(v.parrafos);
+        return parR === null ? { kind: 'invalid' } : { kind: 'resumen', parrafos: parR, retirar: retR };
+      }
+      return { kind: 'invalid' };
+    }
+    if (slot === 'nota') {
+      var retN = validStringList(v.retirar);
+      if (retN === null) return { kind: 'invalid' };
+      var hasRating = Object.prototype.hasOwnProperty.call(v, 'rating') && v.rating !== undefined;
+      if (v.kind === 'undone') {
+        if (hasRating && v.rating !== null && !(isFiniteNum(v.rating) && v.rating >= 0 && v.rating <= 10)) return { kind: 'invalid' };
+        return { kind: 'undone', parrafos: [], retirar: retN, hasRating: hasRating && v.rating !== null, rating: hasRating && v.rating !== null ? round1(v.rating) : null };
+      }
+      if (v.kind === 'diario') {
+        var parN = validStringList(v.parrafos);
+        if (parN === null) return { kind: 'invalid' };
+        if (hasRating && v.rating !== null && !(isFiniteNum(v.rating) && v.rating >= 0 && v.rating <= 10)) return { kind: 'invalid' };
+        var hasRetirada = Object.prototype.hasOwnProperty.call(v, 'ratingRetirada') && v.ratingRetirada !== undefined;
+        if (hasRetirada && !(isFiniteNum(v.ratingRetirada) && v.ratingRetirada >= 0 && v.ratingRetirada <= 10)) return { kind: 'invalid' };
+        return {
+          kind: 'diario', parrafos: parN, retirar: retN,
+          hasRating: hasRating, rating: hasRating ? (v.rating === null ? null : round1(v.rating)) : undefined,
+          hasRetirada: hasRetirada, ratingRetirada: hasRetirada ? round1(v.ratingRetirada) : undefined
+        };
+      }
+      return { kind: 'invalid' };
+    }
+    return { kind: 'invalid' };
   }
 
   /**
@@ -32570,26 +32774,35 @@
     var from = GCal.addDays(GCal.weekStart(ctx.todayIso()), -7);
     var run = { account: account, promise: null };
     syncing = run;
-    run.promise = ctx.rest('assistant_log?select=id,slot,day,answer,answered_at,applied_at&answer=not.is.null&or=(applied_at.is.null,day.gte.' + from + ')&order=answered_at.asc&limit=500').then(function (res) {
+    var baseTail = '&answer=not.is.null&or=(applied_at.is.null,day.gte.' + from + ')&order=answered_at.asc&limit=500';
+    var urlFull = 'assistant_log?select=id,slot,day,answer,value,rev,aplicado,answered_at,applied_at' + baseTail;
+    var urlLegacy = 'assistant_log?select=id,slot,day,answer,answered_at,applied_at' + baseTail;
+    run.promise = ctx.rest(urlFull).then(function (res) {
+      // Si la tabla aún no tiene `value` y `rev` (400 de PostgREST), se repite una vez sin esas columnas.
+      if (res && !res.ok && res.status === 400) return ctx.rest(urlLegacy);
+      return res;
+    }).then(function (res) {
       if (!res || !res.ok || !Array.isArray(res.data) || ctx.currentAccount() !== account) return false; // sin tabla o sin conexión
       var rows = res.data;
       lastRows = { account: account, rows: rows };
       var rolled = Boolean(ctx.rollWeek && ctx.rollWeek());
-      var pending = rows.filter(function (r) { return !r.applied_at; });
+      var pending = rows.filter(function (r) { return !r.applied_at && answerOf(r).kind !== 'invalid'; });
       // Una fila que falla no para las demás: se queda sin aplicar y se reintenta en la siguiente recogida.
-      var failed = pending.filter(function (row) { try { applyRow(row, ctx); return false; } catch (e) { return true; } });
+      var antes = ctx.getState().journal;
+      var failed = pending.filter(function (row) { try { applyRow(row, ctx, antes); return false; } catch (e) { return true; } });
       pending = pending.filter(function (r) { return failed.indexOf(r) === -1; });
       var settled = rows.filter(function (r) { return r.applied_at && settleStock(r, ctx); }).length > 0;
       ctx.setMealLog(buildMealLog(rows, ctx.todayIso(), ctx.plan, ctx.getState()), buildPastLog(rows, ctx.todayIso()));
       if (pending.length || settled || rolled) ctx.persist();
       pending.forEach(function (r) {
-        var photo = r.slot === 'foto' ? A.interpretAnswer('foto', r.answer) : null;
+        var photo = r.slot === 'foto' ? answerOf(r) : null;
         if (photo && photo.kind === 'photo') loadPhoto(photo, r.day, ctx);
       });
       if (rows.length || rolled) ctx.render();
       return Promise.all(pending.map(function (r) {
-        // Solo si la respuesta sigue siendo la que se ha aplicado: puede llegar una corrección entre medias.
-        return ctx.rest('assistant_log?id=eq.' + encodeURIComponent(r.id) + '&answered_at=eq.' + encodeURIComponent(r.answered_at), {
+        // Solo si la respuesta sigue siendo la misma versión que se ha aplicado (al deshacer no cambia `answered_at`, pero sí `rev`).
+        var revPart = isFiniteNum(r.rev) ? '&rev=eq.' + encodeURIComponent(String(r.rev)) : '';
+        return ctx.rest('assistant_log?id=eq.' + encodeURIComponent(r.id) + '&answered_at=eq.' + encodeURIComponent(r.answered_at) + revPart, {
           method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify({ applied_at: ctx.nowIso() })
         });
       })).then(function () { return pending.length > 0; });
@@ -32628,84 +32841,418 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Ajustes
+  // Ajustes (v3.1)
   // ---------------------------------------------------------------------------
+  var TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  var ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  var MONTH_NAMES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var MEAL_LABELS = { desayuno: 'Desayuno', comida: 'Comida', merienda: 'Merienda', cena: 'Cena' };
+  var MEM_CLASS_LABELS = { preferencia: 'Preferencia', compromiso: 'Compromiso', circunstancia: 'Circunstancia' };
+  var MONTH_LIMIT_USD = '4,50';
+
+  function parseIsoDate(s) {
+    if (typeof s !== 'string') return null;
+    var m = ISO_DATE_RE.exec(s.trim());
+    if (!m) return null;
+    var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    var dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCFullYear() !== y || (dt.getUTCMonth() + 1) !== mo || dt.getUTCDate() !== d) return null;
+    return { y: y, mo: mo, d: d, wd: (dt.getUTCDay() + 6) % 7 };
+  }
+
+  function localTodayFallback() {
+    var d = new Date();
+    var mo = d.getMonth() + 1, day = d.getDate();
+    return d.getFullYear() + '-' + (mo < 10 ? '0' + mo : mo) + '-' + (day < 10 ? '0' + day : day);
+  }
+
+  function cleanPrefs(raw) {
+    var p = isPlainObj(raw) ? raw : {};
+    var maxP = typeof p.maxPropios === 'number' && Number.isInteger(p.maxPropios) && p.maxPropios >= 0 && p.maxPropios <= 10 ? p.maxPropios : 5;
+    var de = typeof p.silencioDe === 'string' && TIME_RE.test(p.silencioDe.trim()) ? p.silencioDe.trim() : '23:30';
+    var a = typeof p.silencioA === 'string' && TIME_RE.test(p.silencioA.trim()) ? p.silencioA.trim() : '08:30';
+    var hasta = parseIsoDate(p.calladoHasta) ? p.calladoHasta.trim() : null;
+    var dia = typeof p.diaPeso === 'number' && Number.isInteger(p.diaPeso) && p.diaPeso >= 0 && p.diaPeso <= 6 ? p.diaPeso : 6;
+    var pasos = typeof p.pasos === 'boolean' ? p.pasos : false;
+    var cals = Array.isArray(p.calendarios) ? p.calendarios.filter(function (x) { return typeof x === 'string' && x.trim(); }) : [];
+    return { maxPropios: maxP, silencioDe: de, silencioA: a, calladoHasta: hasta, diaPeso: dia, pasos: pasos, calendarios: cals };
+  }
+
+  function formatUsd(micro) {
+    var n = Math.max(0, Number(micro) || 0) / 1000000;
+    return n.toFixed(2).replace('.', ',');
+  }
+
+  function formatThousandsEs(n) {
+    var v = Math.round(Number(n) || 0);
+    return (v < 0 ? '-' : '') + String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function formatDecEs(n) {
+    var r = round1(Number(n));
+    return Math.abs(r - Math.round(r)) < 1e-9 ? String(Math.round(r)) : r.toFixed(1).replace('.', ',');
+  }
+
+  function formatActionDay(iso) {
+    var p = parseIsoDate(iso);
+    return p ? 'del ' + DAY_NAMES[p.wd] + ' ' + p.d : '';
+  }
+
+  function formatPauseDate(iso) {
+    var p = parseIsoDate(iso);
+    return p ? DAY_NAMES[p.wd] + ' ' + p.d + ' de ' + MONTH_NAMES[p.mo - 1] : String(iso || '');
+  }
+
+  function formatMemDate(iso) {
+    var p = parseIsoDate(iso);
+    return p ? p.d + ' de ' + MONTH_NAMES[p.mo - 1] + ' de ' + p.y : String(iso || '');
+  }
+
+  function shortLabel(text) {
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    return s.length > 60 ? s.slice(0, 59).trim() + '…' : s;
+  }
+
+  function formatActionText(a) {
+    if (!isPlainObj(a)) return 'Acción registrada';
+    var slot = typeof a.slot === 'string' ? a.slot.trim() : '';
+    var dayTxt = formatActionDay(a.day);
+    var prefixDay = dayTxt ? ' ' + dayTxt : '';
+    var dep = isPlainObj(a.despues) ? a.despues : null;
+    var ant = isPlainObj(a.antes) ? a.antes : null;
+    var val = dep && isPlainObj(dep.value) ? dep.value : null;
+    var ans = dep && typeof dep.answer === 'string' ? dep.answer.trim() : '';
+
+    if (Object.prototype.hasOwnProperty.call(MEAL_LABELS, slot)) {
+      var mealDet = ans || 'actualizado';
+      if (val && val.kind === 'plan') mealDet = 'lo del plan';
+      else if (val && val.kind === 'skip') mealDet = 'nada';
+      else if (val && val.kind === 'text' && typeof val.text === 'string' && val.text.trim()) mealDet = val.text.trim();
+      return MEAL_LABELS[slot] + prefixDay + ': ' + mealDet;
+    }
+    if (slot === 'entreno') {
+      var trDet = val && val.kind === 'yes' ? 'sí' : (val && val.kind === 'no' ? 'no' : (ans || 'actualizado'));
+      return 'Entreno' + prefixDay + ': ' + trDet;
+    }
+    if (slot === 'pasos') {
+      var stDet = val && val.kind === 'number' && isFiniteNum(val.value) ? formatThousandsEs(val.value) + ' pasos' : (ans || 'actualizado');
+      return 'Pasos' + prefixDay + ': ' + stDet;
+    }
+    if (slot === 'peso') {
+      var wtDet = val && val.kind === 'number' && isFiniteNum(val.value) ? formatDecEs(val.value) + ' kg' : (ans || 'actualizado');
+      return 'Peso' + prefixDay + ': ' + wtDet;
+    }
+    if (slot === 'foto') {
+      return 'Foto' + prefixDay + ': portada del Diario';
+    }
+    if (slot === 'nota') {
+      var noteDet = ans || 'actualizado';
+      var onlyRating = false;
+      if (val && val.kind === 'diario') {
+        var parts = [];
+        var hasR = isFiniteNum(val.rating);
+        if (hasR) parts.push(formatDecEs(val.rating));
+        var hasP = false;
+        if (Array.isArray(val.parrafos)) {
+          val.parrafos.forEach(function (p) { if (typeof p === 'string' && p.trim()) { parts.push(p.trim()); hasP = true; } });
+        }
+        if (parts.length) noteDet = parts.join(' · ');
+        onlyRating = hasR && !hasP;
+      }
+      return (onlyRating ? 'Nota' : 'Diario') + prefixDay + ': ' + noteDet;
+    }
+    if (slot === 'resumen') {
+      var sumDet = ans || 'actualizado';
+      if (val && val.kind === 'resumen' && Array.isArray(val.parrafos)) {
+        var ps = val.parrafos.filter(function (p) { return typeof p === 'string' && p.trim(); }).map(function (p) { return p.trim(); });
+        if (ps.length) sumDet = ps.join(' ');
+      }
+      return 'Resumen' + prefixDay + ': ' + sumDet;
+    }
+    if (slot === 'recuerdo') {
+      var recTxt = dep && typeof dep.texto === 'string' ? dep.texto.trim() : '';
+      return recTxt ? 'Recordó: ' + recTxt : 'Recordó un dato';
+    }
+    if (slot === 'olvidar') {
+      var olvTxt = ant && typeof ant.texto === 'string' ? ant.texto.trim() : '';
+      return olvTxt ? 'Olvidó: ' + olvTxt : 'Olvidó un recuerdo';
+    }
+    if (slot === 'cerrar') {
+      var cerTxt = dep && typeof dep.texto === 'string' ? dep.texto.trim() : '';
+      return cerTxt ? 'Cerró el compromiso: ' + cerTxt : 'Cerró un compromiso';
+    }
+    if (slot === 'prefs') {
+      var ch = [];
+      if (dep) {
+        if (isFiniteNum(dep.maxPropios) && (!ant || ant.maxPropios !== dep.maxPropios)) {
+          ch.push('máximo ' + dep.maxPropios + (dep.maxPropios === 1 ? ' mensaje al día' : ' mensajes al día'));
+        }
+        if (Object.prototype.hasOwnProperty.call(dep, 'calladoHasta') && (!ant || ant.calladoHasta !== dep.calladoHasta)) {
+          ch.push(parseIsoDate(dep.calladoHasta) ? 'pausa hasta el ' + formatPauseDate(dep.calladoHasta) : 'pausa quitada');
+        }
+        if ((typeof dep.silencioDe === 'string' && (!ant || ant.silencioDe !== dep.silencioDe)) ||
+            (typeof dep.silencioA === 'string' && (!ant || ant.silencioA !== dep.silencioA))) {
+          if (typeof dep.silencioDe === 'string' && typeof dep.silencioA === 'string') {
+            ch.push('silencio de ' + dep.silencioDe + ' a ' + dep.silencioA);
+          }
+        }
+        if (isFiniteNum(dep.diaPeso) && DAY_NAMES[dep.diaPeso] && (!ant || ant.diaPeso !== dep.diaPeso)) {
+          ch.push('día del peso: ' + DAY_NAMES[dep.diaPeso]);
+        }
+        if (typeof dep.pasos === 'boolean' && (!ant || ant.pasos !== dep.pasos)) {
+          ch.push(dep.pasos ? 'preguntar por pasos' : 'sin preguntar por pasos');
+        }
+      }
+      return ch.length ? 'Cambió tus ajustes: ' + ch.join(', ') : 'Cambió tus ajustes';
+    }
+    var head = slot ? 'Acción (' + slot + ')' + prefixDay : 'Acción registrada' + prefixDay;
+    return ans ? head + ': ' + ans : head;
+  }
+
   function bag(ctx) {
     if (!ctx.ui.asistente) ctx.ui.asistente = { modal: null };
     return ctx.ui.asistente;
   }
 
+  function accountOf(ctx) {
+    return typeof ctx.currentAccount === 'function' ? String(ctx.currentAccount() || '') : String(ctx.accountId || '');
+  }
+
+  function isAlive(ctx, m) {
+    if (bag(ctx).modal !== m || !m.open) return false;
+    if (m.account !== undefined && accountOf(ctx) !== m.account) return false;
+    return true;
+  }
+
   function shell(title, body) {
     return '<div data-testid="asistente-modal" role="dialog" aria-modal="true" aria-labelledby="asistente-title" data-modal-backdrop="asistente" class="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto" style="background-color:rgba(22,21,19,.72)">' +
-      '<div class="ds-band border border-[var(--ds-rule-strong)] w-full max-w-xl my-auto p-5 grid gap-4 max-h-[92vh] overflow-y-auto animate-fade-in">' +
-        '<div class="flex items-start justify-between gap-3"><h3 id="asistente-title" class="ds-h2 m-0">' + title + '</h3>' +
-          '<button type="button" data-action="asis-close" aria-label="Cerrar" class="ds-btn ds-btn-icon"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg></button></div>' +
+      '<div class="ds-band border border-[var(--ds-rule-strong)] w-full max-w-xl min-w-0 my-auto p-5 grid gap-4 max-h-[92vh] overflow-y-auto animate-fade-in">' +
+        '<div class="flex items-start justify-between gap-3 min-w-0"><h3 id="asistente-title" class="ds-h2 m-0 min-w-0">' + title + '</h3>' +
+          '<button type="button" data-action="asis-close" aria-label="Cerrar" class="ds-btn ds-btn-icon min-h-[44px] min-w-[44px]"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg></button></div>' +
         body + '</div></div>';
   }
 
-  function renderSlots(slots) {
-    return '<ul class="list-none m-0 p-0">' + A.SLOTS.map(function (def) {
-      var s = slots[def.id];
-      var extra = def.id !== 'peso' ? '' :
-        '<select aria-label="Día para el peso" data-action="asis-field" data-slot="peso" data-field="day" class="' + INPUT_CLS + ' ml-2">' + DAY_NAMES.map(function (n, i) {
-          return '<option value="' + i + '"' + (s.days && s.days[0] === i ? ' selected' : '') + '>' + n + '</option>';
-        }).join('') + '</select>';
-      return '<li class="grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 ds-rule-b last:border-b-0">' +
-        '<input type="checkbox" id="asis-' + def.id + '" data-testid="asis-on-' + def.id + '" data-action="asis-field" data-slot="' + def.id + '" data-field="on"' + (s.on ? ' checked' : '') + ' class="w-5 h-5" style="accent-color:var(--ds-accent)" />' +
-        '<label for="asis-' + def.id + '" class="min-w-0 cursor-pointer"><span class="block font-semibold ds-ink">' + esc(def.label) + '</span>' + (HINTS[def.id] ? '<span class="block ds-meta">' + esc(HINTS[def.id]) + '</span>' : '') + '</label>' +
-        '<span class="col-start-2 sm:col-start-auto flex"><input type="time" aria-label="Hora de ' + esc(def.label.toLowerCase()) + '" data-testid="asis-at-' + def.id + '" data-action="asis-field" data-slot="' + def.id + '" data-field="at" value="' + esc(s.at) + '" class="' + INPUT_CLS + ' ds-num w-[128px]" />' + extra + '</span></li>';
-    }).join('') + '</ul>';
+  function renderPrefsSection(m, today) {
+    var p = m.prefs || cleanPrefs(null);
+    var paused = Boolean(p.calladoHasta && parseIsoDate(p.calladoHasta) && p.calladoHasta >= today);
+    var pauseBox = !paused ? '' :
+      '<div data-testid="asis-pause" class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-[3px] ds-band2 min-w-0">' +
+        '<p class="m-0 text-sm ds-ink min-w-0 flex-1 break-words" style="overflow-wrap:anywhere">En pausa hasta el ' + esc(formatPauseDate(p.calladoHasta)) + '.</p>' +
+        '<button type="button" data-testid="btn-asis-unpause" data-action="asis-unpause" class="ds-btn min-h-[44px] shrink-0">Quitar pausa</button>' +
+      '</div>';
+    var dayOpts = DAY_NAMES.map(function (n, i) {
+      return '<option value="' + i + '"' + (Number(p.diaPeso) === i ? ' selected' : '') + '>' + esc(n) + '</option>';
+    }).join('');
+    return '<div class="grid gap-3 min-w-0">' +
+      '<label for="asis-enabled" class="flex items-start gap-3 min-h-[44px] py-1 cursor-pointer min-w-0">' +
+        '<input type="checkbox" id="asis-enabled" data-testid="asis-enabled" data-action="asis-field" data-field="enabled"' + (m.enabled ? ' checked' : '') + ' class="w-5 h-5 mt-0.5 shrink-0" style="accent-color:var(--ds-accent)" />' +
+        '<span class="min-w-0 flex-1">' +
+          '<span class="block ds-ink font-semibold">Escribirme por su cuenta</span>' +
+          '<span class="block ds-meta">Apagado, sigue contestándote cuando le escribes.</span>' +
+        '</span>' +
+        (m.info && m.info.phone ? '<span class="ds-meta ds-num shrink-0 max-w-[45%] truncate">' + esc(m.info.phone) + '</span>' : '') +
+      '</label>' +
+      pauseBox +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">' +
+        '<div class="grid gap-1 min-w-0">' +
+          '<label for="asis-max-propios" class="ds-label">Mensajes propios al día (0–10)</label>' +
+          '<input type="number" id="asis-max-propios" data-testid="asis-max-propios" data-action="asis-field" data-field="maxPropios" min="0" max="10" step="1" inputmode="numeric" value="' + esc(p.maxPropios) + '" class="' + INPUT_CLS + ' ds-num w-full" />' +
+        '</div>' +
+        '<div class="grid gap-1 min-w-0">' +
+          '<label for="asis-dia-peso" class="ds-label">Día para el peso</label>' +
+          '<select id="asis-dia-peso" data-testid="asis-dia-peso" data-action="asis-field" data-field="diaPeso" class="' + INPUT_CLS + ' w-full">' + dayOpts + '</select>' +
+        '</div>' +
+        '<div class="grid gap-1 min-w-0">' +
+          '<label for="asis-silencio-de" class="ds-label">Silencio desde</label>' +
+          '<input type="time" id="asis-silencio-de" data-testid="asis-silencio-de" data-action="asis-field" data-field="silencioDe" value="' + esc(p.silencioDe) + '" class="' + INPUT_CLS + ' ds-num w-full" />' +
+        '</div>' +
+        '<div class="grid gap-1 min-w-0">' +
+          '<label for="asis-silencio-a" class="ds-label">Silencio hasta</label>' +
+          '<input type="time" id="asis-silencio-a" data-testid="asis-silencio-a" data-action="asis-field" data-field="silencioA" value="' + esc(p.silencioA) + '" class="' + INPUT_CLS + ' ds-num w-full" />' +
+        '</div>' +
+      '</div>' +
+      '<label for="asis-pasos" class="flex items-center gap-3 min-h-[44px] cursor-pointer min-w-0">' +
+        '<input type="checkbox" id="asis-pasos" data-testid="asis-pasos" data-action="asis-field" data-field="pasos"' + (p.pasos ? ' checked' : '') + ' class="w-5 h-5 shrink-0" style="accent-color:var(--ds-accent)" />' +
+        '<span class="ds-ink text-sm">Preguntar por los pasos</span>' +
+      '</label>' +
+    '</div>';
   }
 
-  function renderAsistenteModal(m) {
+  function renderMemoriesSection(m) {
+    var body = '';
+    var statusMap = isPlainObj(m.memStatus) ? m.memStatus : {};
+    if (m.memoriesState === 'loading') {
+      body = '<p class="m-0 ds-meta" role="status">Cargando recuerdos…</p>';
+    } else if (m.memoriesState === 'error') {
+      body = '<p data-testid="asis-memories-error" class="m-0 ds-meta">No se pudieron cargar los recuerdos.</p>';
+    } else if (!Array.isArray(m.memories) || !m.memories.length) {
+      body = '<p data-testid="asis-memories-empty" class="m-0 ds-meta">Todavía no tiene recuerdos guardados.</p>';
+    } else {
+      body = '<ul data-testid="asis-memories-list" class="list-none m-0 p-0 min-w-0">' + m.memories.map(function (r) {
+        var meta = [];
+        if (r.clase && Object.prototype.hasOwnProperty.call(MEM_CLASS_LABELS, r.clase)) meta.push(MEM_CLASS_LABELS[r.clase]);
+        if (r.fecha) meta.push(formatMemDate(r.fecha));
+        var label = shortLabel(r.texto) || 'sin texto';
+        var key = String(r.id);
+        var st = Object.prototype.hasOwnProperty.call(statusMap, key) ? statusMap[key] : '';
+        var busyOrDone = st === 'deleting' || st === 'deleted';
+        var btnText = st === 'deleting' ? 'Borrando…' : (st === 'deleted' ? 'Borrado' : 'Borrar');
+        var btnLabel = st === 'deleting' ? 'Borrando recuerdo: ' + label : (st === 'deleted' ? 'Recuerdo borrado: ' + label : 'Borrar recuerdo: ' + label);
+        var btnCls = busyOrDone
+          ? 'ds-btn min-h-[44px] min-w-[116px] justify-center shrink-0 opacity-60 cursor-default'
+          : 'ds-btn ds-btn-crit min-h-[44px] min-w-[116px] justify-center shrink-0';
+        return '<li data-morph-key="mem-' + esc(key) + '" class="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 py-2.5 ds-rule-b last:border-b-0 min-w-0">' +
+          '<div class="min-w-0 flex-1' + (busyOrDone ? ' opacity-50' : '') + '">' +
+            '<p class="m-0 text-sm ds-ink break-words" style="overflow-wrap:anywhere">' + esc(r.texto) + '</p>' +
+            (meta.length ? '<p class="m-0 mt-0.5 ds-meta break-words" style="overflow-wrap:anywhere">' + esc(meta.join(' · ')) + '</p>' : '') +
+          '</div>' +
+          '<button type="button" data-testid="asis-mem-del-' + esc(key) + '" data-action="asis-mem-del" data-mem-id="' + esc(key) + '" aria-label="' + esc(btnLabel) + '"' + (busyOrDone ? ' aria-disabled="true"' : '') + ' class="' + btnCls + '">' + btnText + '</button>' +
+        '</li>';
+      }).join('') + '</ul>';
+    }
+    return '<section class="grid gap-2 ds-rule-t pt-4 min-w-0">' +
+      '<h4 id="asis-memories-heading" class="ds-label m-0">Lo que sabe de ti</h4>' +
+      '<p data-testid="asis-memories-live" role="status" aria-live="polite" class="sr-only">' + esc(m.memLive || '') + '</p>' +
+      body +
+    '</section>';
+  }
+
+  function renderActionsSection(m) {
+    var body = '';
+    if (m.actionsState === 'loading') {
+      body = '<p class="m-0 ds-meta" role="status">Cargando acciones…</p>';
+    } else if (m.actionsState === 'error') {
+      body = '<p data-testid="asis-actions-error" class="m-0 ds-meta">No se pudieron cargar las últimas acciones.</p>';
+    } else if (!Array.isArray(m.actions) || !m.actions.length) {
+      body = '<p data-testid="asis-actions-empty" class="m-0 ds-meta">Todavía no hay acciones registradas.</p>';
+    } else {
+      body = '<ul data-testid="asis-actions-list" class="list-none m-0 p-0 min-w-0">' + m.actions.map(function (a) {
+        var undone = Boolean(a && a.undone_at);
+        return '<li class="py-2 ds-rule-b last:border-b-0 flex flex-wrap items-baseline justify-between gap-2 min-w-0">' +
+          '<span class="text-sm min-w-0 flex-1 break-words ' + (undone ? 'ds-ink2 line-through' : 'ds-ink') + '" style="overflow-wrap:anywhere">' + esc(formatActionText(a)) + '</span>' +
+          (undone ? '<span data-testid="asis-action-undone" class="ds-meta font-semibold uppercase tracking-wide shrink-0">Deshecha</span>' : '') +
+        '</li>';
+      }).join('') + '</ul>';
+    }
+    return '<section class="grid gap-2 ds-rule-t pt-4 min-w-0">' +
+      '<h4 class="ds-label m-0">Lo último que ha hecho</h4>' +
+      body +
+    '</section>';
+  }
+
+  function renderAsistenteModal(m, deps) {
     if (!m || !m.open) return '';
-    var error = m.error ? '<p role="alert" class="ds-msg ds-msg-crit m-0">' + esc(m.error) + '</p>' : '';
+    var error = m.error ? '<p role="alert" class="ds-msg ds-msg-crit m-0 break-words" style="overflow-wrap:anywhere">' + esc(m.error) + '</p>' : '';
     if (m.kind === 'edit') {
       return shell(m.date ? '¿Qué tomaste?' : 'Corregir lo que tomaste', '<label for="asis-answer" class="block"><span class="block ds-label mb-1">Lo que tomaste</span>' +
         '<textarea id="asis-answer" data-testid="asis-answer" data-action="asis-field" data-field="answer" rows="3" maxlength="500" class="' + INPUT_CLS + ' w-full py-2 resize-y">' + esc(m.answer) + '</textarea></label>' +
         '<p class="m-0 ds-meta">Escribe «plan» si fue lo previsto o «nada» si te la saltaste.</p>' + error +
-        '<div class="flex justify-end"><button type="button" data-testid="btn-asis-answer-save" data-action="asis-answer-save"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent">Guardar</button></div>');
+        '<div class="flex justify-end"><button type="button" data-testid="btn-asis-answer-save" data-action="asis-answer-save"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent min-h-[44px]">Guardar</button></div>');
     }
     var info = m.info;
     if (!info) return shell('Asistente de WhatsApp', error || '<p class="m-0 ds-ink2" role="status">Comprobando…</p>');
     if (!info.configured) {
       return shell('Asistente de WhatsApp', '<p class="m-0 ds-ink2">El asistente aún no está activado en el servidor. Los pasos están en ACTIVAR.md, en la carpeta del proyecto.</p>');
     }
+    if (info.allowed === false) {
+      return shell('Asistente de WhatsApp',
+        '<p data-testid="asis-not-allowed" class="m-0 ds-ink2">El asistente no está disponible en esta cuenta.</p>' + error +
+        (info.linked
+          ? '<div class="flex justify-end ds-rule-t pt-4"><button type="button" data-testid="btn-asis-unlink" data-action="asis-unlink"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-crit min-h-[44px]">Desvincular</button></div>'
+          : ''));
+    }
     if (!info.linked) {
-      return shell('Asistente de WhatsApp', '<p class="m-0 ds-ink2">Te escribe a tus horas para preguntarte qué has comido, si has entrenado o cuánto pesas. Lo que contestes se apunta solo en EIPCS.</p>' +
+      return shell('Asistente de WhatsApp', '<p class="m-0 ds-ink2">Cuéntale tu día por WhatsApp con texto, fotos o notas de voz: comidas, entreno, peso o Diario. Lo apunta en EIPCS y te escribe solo cuando hace falta.</p>' +
         (m.code
           ? '<p class="m-0 ds-ink">Envía este mensaje desde el WhatsApp que quieras vincular. El código vale 15 minutos.</p>' +
             '<p data-testid="asis-code" class="ds-num-m m-0 ds-ink">EIPCS-' + esc(m.code) + '</p>' +
-            '<div class="flex flex-wrap gap-2"><a href="https://wa.me/' + esc(info.number) + '?text=EIPCS-' + esc(m.code) + '" target="_blank" rel="noopener" class="ds-btn ds-btn-accent no-underline">Abrir WhatsApp</a>' +
-            '<button type="button" data-testid="btn-asis-check" data-action="asis-check" class="ds-btn">Ya lo he enviado</button></div>'
-          : '<div><button type="button" data-testid="btn-asis-link" data-action="asis-link"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent">Vincular mi WhatsApp</button></div>') + error);
+            '<div class="flex flex-wrap gap-2"><a href="https://wa.me/' + esc(info.number) + '?text=EIPCS-' + esc(m.code) + '" target="_blank" rel="noopener" class="ds-btn ds-btn-accent min-h-[44px] no-underline">Abrir WhatsApp</a>' +
+            '<button type="button" data-testid="btn-asis-check" data-action="asis-check" class="ds-btn min-h-[44px]">Ya lo he enviado</button></div>'
+          : '<div><button type="button" data-testid="btn-asis-link" data-action="asis-link"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent min-h-[44px]">Vincular mi WhatsApp</button></div>') + error);
     }
     var warn = '';
     if (info.lastError) warn = 'El último envío falló. ' + info.lastError;
     else if (!info.windowOpen && !info.template) warn = 'Hace más de 24 horas que no le escribes y WhatsApp no le deja empezar. Mándale cualquier mensaje para que siga.';
+    var spendHtml = info.gasto && isFiniteNum(info.gasto.mes)
+      ? '<p data-testid="asis-spend" class="m-0 ds-meta ds-num">' + esc(formatUsd(info.gasto.mes) + ' $ de ' + MONTH_LIMIT_USD + ' $ este mes') + '</p>'
+      : '';
+    var today = (deps && deps.todayIso) || m.today || localTodayFallback();
     return shell('Asistente de WhatsApp',
-      (warn ? '<p data-testid="asis-warning" class="m-0 p-3 rounded-[3px] ds-warn-text" style="background-color:var(--ds-warn-soft)">' + esc(warn) + '</p>' : '') +
-      '<label class="flex items-center gap-3 min-h-[44px] cursor-pointer"><input type="checkbox" data-testid="asis-enabled" data-action="asis-field" data-field="enabled"' + (m.enabled ? ' checked' : '') + ' class="w-5 h-5" style="accent-color:var(--ds-accent)" /><span class="ds-ink font-semibold">Preguntarme por WhatsApp</span><span class="ds-meta ds-num ml-auto">' + esc(info.phone) + '</span></label>' +
-      renderSlots(m.slots) + error +
-      '<div class="flex flex-wrap items-center justify-between gap-2 ds-rule-t pt-4"><button type="button" data-action="asis-unlink" class="ds-btn ds-btn-crit">Desvincular</button>' +
-      '<button type="button" data-testid="btn-asis-save" data-action="asis-save"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent">Guardar</button></div>');
+      (warn ? '<p data-testid="asis-warning" class="m-0 p-3 rounded-[3px] ds-warn-text break-words" style="background-color:var(--ds-warn-soft);overflow-wrap:anywhere">' + esc(warn) + '</p>' : '') +
+      spendHtml +
+      renderPrefsSection(m, today) +
+      error +
+      '<div class="flex flex-wrap items-center justify-between gap-2 ds-rule-t pt-4">' +
+        '<button type="button" data-testid="btn-asis-unlink" data-action="asis-unlink"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-crit min-h-[44px]">Desvincular</button>' +
+        '<button type="button" data-testid="btn-asis-save" data-action="asis-save"' + (m.busy ? ' disabled' : '') + ' class="ds-btn ds-btn-accent min-h-[44px]">Guardar</button>' +
+      '</div>' +
+      renderMemoriesSection(m) +
+      renderActionsSection(m));
+  }
+
+  function loadExtras(ctx, m) {
+    if (typeof ctx.rest !== 'function') return;
+    m.memoriesState = 'loading';
+    m.actionsState = 'loading';
+    Promise.resolve().then(function () {
+      return ctx.rest('assistant_memory?select=id,texto,clase,fecha,created_at&closed_at=is.null&order=created_at.desc');
+    }).then(function (res) {
+      if (!isAlive(ctx, m)) return;
+      if (!res || !res.ok || !Array.isArray(res.data)) {
+        m.memoriesState = 'error';
+      } else {
+        m.memories = res.data.filter(function (r) { return isPlainObj(r) && r.id; });
+        m.memoriesState = 'ready';
+      }
+      ctx.renderModals();
+    }, function () {
+      if (!isAlive(ctx, m)) return;
+      m.memoriesState = 'error';
+      ctx.renderModals();
+    });
+    Promise.resolve().then(function () {
+      return ctx.rest('assistant_actions?select=id,slot,day,antes,despues,created_at,undone_at&order=id.desc&limit=20');
+    }).then(function (res) {
+      if (!isAlive(ctx, m)) return;
+      if (!res || !res.ok || !Array.isArray(res.data)) {
+        m.actionsState = 'error';
+      } else {
+        m.actions = res.data.filter(isPlainObj);
+        m.actionsState = 'ready';
+      }
+      ctx.renderModals();
+    }, function () {
+      if (!isAlive(ctx, m)) return;
+      m.actionsState = 'error';
+      ctx.renderModals();
+    });
   }
 
   function call(ctx, m, body, then) {
     m.busy = true;
     m.error = '';
     ctx.renderModals();
-    return ctx.api('asistente', body).then(function (res) {
-      if (bag(ctx).modal !== m) return;
+    return Promise.resolve().then(function () { return ctx.api('asistente', body); }).then(function (res) {
+      if (!isAlive(ctx, m)) return;
       m.busy = false;
-      if (res && res.status === 404) m.info = { configured: false };
-      else if (!res || !res.ok) m.error = (res && res.data && res.data.message) || (res && res.error) || 'No se pudo conectar con el asistente.';
-      else {
-        m.info = res.data;
-        m.enabled = Boolean(res.data.enabled);
-        m.slots = Object.keys(res.data.slots || {}).length ? A.sanitizeSlots(res.data.slots) : suggestedSlots(ctx.plan);
-        if (then) then(res.data);
+      if (res && res.status === 404) {
+        m.info = { configured: false };
+      } else if (res && res.status === 403 && res.data && res.data.allowed === false) {
+        m.info = Object.assign({}, m.info || { configured: true }, { allowed: false });
+      } else if (!res || !res.ok) {
+        m.error = (res && res.data && res.data.message) || (res && res.error) || 'No se pudo conectar con el asistente.';
+      } else {
+        var d = res.data || {};
+        m.info = d;
+        m.enabled = Boolean(d.enabled);
+        m.prefs = cleanPrefs(d.prefs);
+        if (then) then(d);
       }
+      ctx.renderModals();
+    }, function () {
+      if (!isAlive(ctx, m)) return;
+      m.busy = false;
+      m.error = 'No se pudo conectar con el asistente.';
       ctx.renderModals();
     });
   }
@@ -32715,52 +33262,155 @@
     if (box) box.focus();
   }
 
+  function deleteMemory(ctx, m, memId) {
+    if (!memId || !Array.isArray(m.memories)) return;
+    var key = String(memId);
+    if (!m.memStatus) m.memStatus = {};
+    if (Object.prototype.hasOwnProperty.call(m.memStatus, key)) return;
+    var item = null;
+    for (var i = 0; i < m.memories.length; i++) {
+      if (String(m.memories[i].id) === key) { item = m.memories[i]; break; }
+    }
+    if (!item) return;
+    m.memStatus[key] = 'deleting';
+    ctx.renderModals();
+
+    function onDeleteFailed() {
+      var sameAccount = m.account === undefined || accountOf(ctx) === m.account;
+      if (!sameAccount) return;
+      if (!isAlive(ctx, m)) {
+        // Si el modal se cerró (p. ej. al guardar) sin haberse reabierto otro, avisar para que el usuario sepa que sigue ahí.
+        if (!bag(ctx).modal) ctx.showToast('No se pudo borrar el recuerdo');
+        return;
+      }
+      delete m.memStatus[key];
+      ctx.showToast('No se pudo borrar el recuerdo');
+      ctx.renderModals();
+    }
+
+    Promise.resolve().then(function () {
+      return ctx.rest('assistant_memory?id=eq.' + encodeURIComponent(key), {
+        method: 'DELETE',
+        headers: { Prefer: 'return=representation' }
+      });
+    }).then(function (res) {
+      if (!res || !res.ok) { onDeleteFailed(); return; }
+      if (!isAlive(ctx, m)) return;
+      m.memStatus[key] = 'deleted';
+      m.memLive = 'Recuerdo borrado: ' + (shortLabel(item.texto) || 'sin texto');
+      ctx.renderModals();
+    }, function () {
+      onDeleteFailed();
+    });
+  }
+
   function handleAction(action, el, ctx) {
     if (typeof action !== 'string' || action.indexOf('asis-') !== 0 || !ctx) return false;
     var b = bag(ctx);
     var m = b.modal;
     if (action === 'asis-open') {
       if (ctx.ui.accountModal) ctx.ui.accountModal.open = false;
-      b.modal = { open: true, kind: 'settings', info: null, slots: suggestedSlots(ctx.plan), enabled: false, code: '', error: '', busy: false };
-      call(ctx, b.modal, { action: 'status' });
+      b.modal = {
+        open: true, kind: 'settings', account: accountOf(ctx),
+        today: typeof ctx.todayIso === 'function' ? ctx.todayIso() : '',
+        info: null, enabled: false, prefs: cleanPrefs(null),
+        memories: [], memStatus: {}, memLive: '', memoriesState: 'idle',
+        actions: [], actionsState: 'idle',
+        code: '', error: '', busy: false
+      };
+      call(ctx, b.modal, { action: 'status' }, function (d) {
+        if (d && d.configured && d.allowed !== false && d.linked) loadExtras(ctx, b.modal);
+      });
       return true;
     }
     if (action === 'asis-edit' && el.dataset.date) {
       // A mano, desde Hoy o desde Comidas: sin pedir nada a la red.
       var said = ((ctx.getState().dayLog || {})[el.dataset.date] || {})[el.dataset.meal];
-      b.modal = { open: true, kind: 'edit', date: el.dataset.date, meal: el.dataset.meal, answer: said ? said.answer : '', error: '', busy: false };
+      b.modal = { open: true, kind: 'edit', account: accountOf(ctx), date: el.dataset.date, meal: el.dataset.meal, answer: said ? said.answer : '', error: '', busy: false };
       ctx.renderModals();
       focusAnswer();
       return true;
     }
     if (action === 'asis-edit') {
       var rowId = el.dataset.row;
+      var editAcc = accountOf(ctx);
       ctx.rest('assistant_log?select=id,answer&id=eq.' + encodeURIComponent(rowId)).then(function (res) {
+        if (editAcc && accountOf(ctx) !== editAcc) return;
         var row = res && res.ok && Array.isArray(res.data) ? res.data.filter(function (r) { return r.id === rowId; })[0] : null;
         if (!row) { ctx.showToast('Sin conexión: no se puede corregir ahora'); return; }
-        b.modal = { open: true, kind: 'edit', rowId: row.id, answer: row.answer || '', error: '', busy: false };
+        b.modal = { open: true, kind: 'edit', account: editAcc, rowId: row.id, answer: row.answer || '', error: '', busy: false };
         ctx.renderModals();
       });
       return true;
     }
     if (action === 'asis-close') { b.modal = null; ctx.renderModals(); return true; }
-    if (!m || m.busy) return true;
+    if (!m) return true;
+    if (action === 'asis-mem-del') {
+      deleteMemory(ctx, m, el && el.dataset ? el.dataset.memId : '');
+      return true;
+    }
+    if (m.busy) return true;
+    if (action === 'asis-unpause') {
+      if (m.prefs) m.prefs.calladoHasta = null;
+      ctx.renderModals();
+      return true;
+    }
     if (action === 'asis-link') {
       var tz = 'Europe/Madrid';
       try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (_e) { /* Madrid */ }
-      call(ctx, m, { action: 'link', timeZone: tz, slots: m.slots }, function (d) { m.code = d.code; });
+      call(ctx, m, { action: 'link', timeZone: tz }, function (d) { m.code = d.code; });
       return true;
     }
     if (action === 'asis-check') {
-      call(ctx, m, { action: 'status' }, function (d) { if (!d.linked) m.error = 'Aún no ha llegado tu mensaje. Espera unos segundos y vuelve a probar.'; });
+      call(ctx, m, { action: 'status' }, function (d) {
+        if (!d.linked) m.error = 'Aún no ha llegado tu mensaje. Espera unos segundos y vuelve a probar.';
+        else if (d.configured && d.allowed !== false) loadExtras(ctx, m);
+      });
       return true;
     }
     if (action === 'asis-save') {
-      call(ctx, m, { action: 'save', enabled: m.enabled, slots: m.slots }, function () { b.modal = null; ctx.showToast('Asistente guardado'); });
+      var p = m.prefs || cleanPrefs(null);
+      var rawMax = String(p.maxPropios === undefined || p.maxPropios === null ? '' : p.maxPropios).trim();
+      var maxN = /^\d+$/.test(rawMax) ? Number(rawMax) : NaN;
+      if (!Number.isInteger(maxN) || maxN < 0 || maxN > 10) {
+        m.error = 'El máximo de mensajes propios debe ser un entero entre 0 y 10.';
+        ctx.renderModals();
+        return true;
+      }
+      var de = typeof p.silencioDe === 'string' ? p.silencioDe.trim() : '';
+      var a = typeof p.silencioA === 'string' ? p.silencioA.trim() : '';
+      if (!TIME_RE.test(de) || !TIME_RE.test(a)) {
+        m.error = 'Escribe unas horas de silencio válidas (HH:MM).';
+        ctx.renderModals();
+        return true;
+      }
+      var dia = Number(p.diaPeso);
+      if (!Number.isInteger(dia) || dia < 0 || dia > 6) dia = 6;
+      var prefsOut = {
+        maxPropios: maxN,
+        silencioDe: de,
+        silencioA: a,
+        calladoHasta: parseIsoDate(p.calladoHasta) ? p.calladoHasta.trim() : null,
+        diaPeso: dia,
+        pasos: Boolean(p.pasos),
+        calendarios: Array.isArray(p.calendarios) ? p.calendarios.slice() : []
+      };
+      call(ctx, m, { action: 'save', enabled: Boolean(m.enabled), prefs: prefsOut }, function () {
+        b.modal = null;
+        ctx.showToast('Asistente guardado');
+      });
       return true;
     }
     if (action === 'asis-unlink') {
-      call(ctx, m, { action: 'unlink' }, function () { m.code = ''; });
+      call(ctx, m, { action: 'unlink' }, function () {
+        m.code = '';
+        m.memories = [];
+        m.memStatus = {};
+        m.memLive = '';
+        m.actions = [];
+        m.memoriesState = 'idle';
+        m.actionsState = 'idle';
+      });
       return true;
     }
     if (action === 'asis-answer-save') {
@@ -32785,9 +33435,10 @@
         method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({ answer: answer, answered_at: ctx.nowIso(), applied_at: null })
       }).then(function (res) {
+        if (!isAlive(ctx, m)) return;
         m.busy = false;
         if (!res || !res.ok) { m.error = (res && res.error) || 'No se pudo guardar.'; ctx.renderModals(); return; }
-        if (b.modal === m) b.modal = null;
+        b.modal = null;
         ctx.renderModals();
         sync(ctx);
       });
@@ -32801,17 +33452,18 @@
     var ds = (el && el.dataset) || {};
     if (!m || ds.action !== 'asis-field') return false;
     if (ds.field === 'answer') m.answer = el.value;
-    else if (ds.field === 'enabled') m.enabled = el.checked;
-    else if (m.slots[ds.slot]) {
-      if (ds.field === 'on') m.slots[ds.slot].on = el.checked;
-      if (ds.field === 'at' && el.value) m.slots[ds.slot].at = el.value;
-      if (ds.field === 'day') m.slots[ds.slot].days = [Number(el.value)];
+    else if (ds.field === 'enabled') m.enabled = Boolean(el.checked);
+    else if (m.prefs) {
+      if (ds.field === 'maxPropios') m.prefs.maxPropios = el.value;
+      else if (ds.field === 'silencioDe') m.prefs.silencioDe = el.value;
+      else if (ds.field === 'silencioA') m.prefs.silencioA = el.value;
+      else if (ds.field === 'diaPeso') m.prefs.diaPeso = Number(el.value);
+      else if (ds.field === 'pasos') m.prefs.pasos = Boolean(el.checked);
     }
     return true;
   }
 
   return {
-    suggestedSlots: suggestedSlots,
     buildMealLog: buildMealLog,
     withHandLog: withHandLog,
     handAnswer: handAnswer,
